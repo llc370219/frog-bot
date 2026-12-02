@@ -19,7 +19,7 @@ func TestJSONRequestsValidateBeforeMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	handler := b.Handler("")
+	handler := b.Handler()
 	for _, tc := range []struct {
 		name, body, media string
 		status            int
@@ -78,7 +78,7 @@ func TestMultipartFailureRollsBackCreatedFiles(t *testing.T) {
 	req := httptest.NewRequest("POST", "/api/uploads", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	w := httptest.NewRecorder()
-	b.Handler("").ServeHTTP(w, req)
+	b.Handler().ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("truncated upload returned %d: %s", w.Code, w.Body)
 	}
@@ -106,7 +106,7 @@ func TestEmptyUploadRejectedAndValidUploadAccepted(t *testing.T) {
 		req := httptest.NewRequest("POST", "/api/uploads", &body)
 		req.Header.Set("Content-Type", writer.FormDataContentType())
 		w := httptest.NewRecorder()
-		b.Handler("").ServeHTTP(w, req)
+		b.Handler().ServeHTTP(w, req)
 		want := 400
 		if withFile {
 			want = 200

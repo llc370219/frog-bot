@@ -270,7 +270,7 @@ func TestApprovalViaAPI(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(dir, "ws", "junk"), 0o755)
 	b.Start()
 	defer b.Close()
-	srv := httptest.NewServer(b.Handler(""))
+	srv := httptest.NewServer(b.Handler())
 	defer srv.Close()
 
 	if b.chatTool.Get("approve") != nil {
@@ -368,7 +368,7 @@ func TestStreamReplay(t *testing.T) {
 	b.notify("内部通知")
 	e := b.store.Append("message", Message{ID: "m2", Role: "assistant", Text: "二"}, false)
 	b.say("三")
-	srv := httptest.NewServer(b.Handler(""))
+	srv := httptest.NewServer(b.Handler())
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -483,7 +483,7 @@ func TestChatWriteNeedsApproval(t *testing.T) {
 	b := newBot(t, dir, &fakeAI{agent: blockingAgent})
 	b.Start()
 	defer b.Close()
-	srv := httptest.NewServer(b.Handler(""))
+	srv := httptest.NewServer(b.Handler())
 	defer srv.Close()
 	b.Send("在 todo.md 里记一行：买牛奶")
 	var appr ApprovalRec
@@ -583,7 +583,7 @@ func TestSecretFullFlowNoPlaintext(t *testing.T) {
 	b := newBot(t, dir, ai)
 	b.Start()
 	defer b.Close()
-	srv := httptest.NewServer(b.Handler(""))
+	srv := httptest.NewServer(b.Handler())
 	defer srv.Close()
 	post := func(path, body string) int {
 		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))

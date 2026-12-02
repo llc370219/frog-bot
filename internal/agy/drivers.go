@@ -26,6 +26,7 @@ type claudeSessionRunner struct {
 	cwd       string
 	mode      string
 	model     string
+	effort    string
 	nativeID  string
 	wrapCmd   func(*exec.Cmd) error
 	onDelta   func(kind, text string)
@@ -69,6 +70,9 @@ func (r *claudeSessionRunner) ensureStarted() error {
 	}
 	if r.model != "" && r.model != "default" {
 		args = append(args, "--model", r.model)
+	}
+	if r.effort != "" && r.effort != "off" {
+		args = append(args, "--effort", r.effort)
 	}
 	if r.nativeID != "" {
 		args = append(args, "--resume", r.nativeID)
@@ -179,14 +183,17 @@ func (r *claudeSessionRunner) Interrupt() {
 	}
 }
 
-func (r *claudeSessionRunner) Reconfigure(mode, model string) {
+func (r *claudeSessionRunner) Reconfigure(mode, model, effort string) {
 	r.mu.Lock()
-	changed := (mode != "" && mode != r.mode) || (model != "" && model != r.model)
+	changed := (mode != "" && mode != r.mode) || (model != "" && model != r.model) || (effort != "" && effort != r.effort)
 	if mode != "" {
 		r.mode = mode
 	}
 	if model != "" {
 		r.model = model
+	}
+	if effort != "" {
+		r.effort = effort
 	}
 	r.mu.Unlock()
 	if changed {

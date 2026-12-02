@@ -5,19 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Handler 返回 HTTP 接口（以及可选的前端静态文件）。
+// Handler 返回 Bot 的 HTTP API 接口。
 //
 //	GET  /api/info                 Bot 名字、模型等
 //	GET  /api/stream               SSE：所有事件（支持 Last-Event-ID 断线续传）
@@ -38,7 +36,7 @@ import (
 //	GET  /api/schedules/{id}         单个计划
 //	POST /api/schedules/{id}/{action} pause|resume|run|delete（界面按钮；创建/大改仍走聊天层审批）
 //	POST /api/secrets/requests/{id}/cancel   取消密钥卡片（= 拒绝提供）
-func (b *Bot) Handler(webDir string) http.Handler {
+func (b *Bot) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, b.GetSettings(), nil)
@@ -366,9 +364,6 @@ func (b *Bot) Handler(webDir string) http.Handler {
 		}
 	})
 	mux.HandleFunc("GET /api/stream", b.serveStream)
-	if webDir != "" {
-		mux.Handle("/", spa(os.DirFS(webDir)))
-	}
 	return mux
 }
 
@@ -427,7 +422,7 @@ func (b *Bot) streamEvents(w http.ResponseWriter, r *http.Request, filter func(E
 		select {
 		case e, ok := <-live:
 			if !ok {
-				return // 太慢被断开，浏览器会自动重连补齐
+				return // 消费太慢被断开，客户端会按 Last-Event-ID 重连补齐
 			}
 			if !e.Internal {
 				send(e)
@@ -442,29 +437,6 @@ func (b *Bot) streamEvents(w http.ResponseWriter, r *http.Request, filter func(E
 			return
 		}
 	}
-}
-
-// spa 提供前端文件；找不到的路径都回退到 index.html（前端路由）。
-func spa(web fs.FS) http.Handler {
-	files := http.FileServer(http.FS(web))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := fs.Stat(web, "index.html"); err != nil {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			fmt.Fprintln(w, "前端还没构建：cd web && npm install && npm run build（开发时用 npm run dev）")
-			return
-		}
-		// fs.FS 在所有平台（包括 Windows）上都用 / 分隔路径。
-		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if st, err := fs.Stat(web, name); name == "" || err != nil || st.IsDir() {
-			w.Header().Set("Cache-Control", "no-cache")
-			http.ServeFileFS(w, r, web, "index.html")
-			return
-		}
-		if strings.HasPrefix(name, "assets/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		}
-		files.ServeHTTP(w, r)
-	})
 }
 
 func absPath(p string) string {

@@ -32,7 +32,7 @@ type APISettings struct {
 	AgentModel        string       `json:"agent_model,omitempty"`
 	ProviderID        string       `json:"provider_id,omitempty"`
 	// EnvOverride 表示模型连接由环境变量（BASE_URL / API_KEY / CHAT_MODEL / AGENT_MODEL）提供，
-	// 优先于网页里保存的渠道；网页上的修改要等去掉环境变量后才生效。
+	// 优先于客户端里保存的渠道；客户端上的修改要等去掉环境变量后才生效。
 	EnvOverride   bool   `json:"env_override,omitempty"`
 	EnvModel      string `json:"env_model,omitempty"`
 	EnvAgentModel string `json:"env_agent_model,omitempty"`
@@ -248,7 +248,7 @@ func (b *Bot) GetSettings() APISettings {
 }
 
 // SaveSettings 是旧的一体化接口：带 providers 时同时保存设备的渠道池和本 Bot 的选择；只带
-// base_url / model / api_key 时更新本 Bot 正在用的渠道（没有时新建「主力 API」）。新网页分开调用
+// base_url / model / api_key 时更新本 Bot 正在用的渠道（没有时新建「主力 API」）。新版客户端分开调用
 // /api/channels（渠道）和 /api/settings/routes（本 Bot 的选择）。
 func (b *Bot) SaveSettings(draft APISettings) (APISettings, error) {
 	if draft.Providers != nil {

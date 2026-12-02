@@ -3,7 +3,7 @@
  *
  * - Runs 100% on the Cloudflare Workers FREE plan (100,000 incoming msgs/day, 0 duration cost while hibernating).
  * - Zero-Knowledge Blind Courier: forwards opaque X25519 + AES-256-GCM encrypted JSON envelopes
- *   between `role=host` (your home Windows/Mac) and `role=client` (your iOS/Android/Mac/Web).
+ *   between `role=host` (your home Windows/Mac/Linux) and `role=client` (your iOS/Android/macOS).
  * - Cloudflare NEVER sees plaintext prompts, API keys, files, or responses.
  */
 import { DurableObject } from "cloudflare:workers";

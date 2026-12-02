@@ -1,6 +1,6 @@
 name: Release
 
-# 正式版同时发布服务端、网页和原生客户端。服务端测试版继续使用带后缀的 v* 标签。
+# 正式版同时发布服务端与原生客户端（macOS / Windows / Android）。服务端测试版继续使用带后缀的 v* 标签。
 on:
   push:
     tags:
@@ -17,11 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
@@ -44,7 +39,7 @@ jobs:
           FROG_SPARKLE_PUBLIC_KEY: ${{ vars.FROG_SPARKLE_PUBLIC_KEY }}
         run: |
           : "${FROG_SPARKLE_PUBLIC_KEY:?Missing repository variable FROG_SPARKLE_PUBLIC_KEY}"
-          FROG_VERSION="${GITHUB_REF_NAME#v}" bash mac-claude/scripts/build-app.sh
+          FROG_VERSION="${GITHUB_REF_NAME#v}" bash clients/macos/scripts/build-app.sh
       - name: 签名更新包和生成更新源
         env:
           SPARKLE_SEED: ${{ secrets.FROG_SPARKLE_PRIVATE_KEY }}
@@ -55,7 +50,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SPARKLE_SEED" > "$key"
           unset SPARKLE_SEED
-          FROG_SPARKLE_PRIVATE_KEY="$key" bash mac-claude/scripts/package-update.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/frog-macos"
+          FROG_SPARKLE_PRIVATE_KEY="$key" bash clients/macos/scripts/package-update.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/frog-macos"
       - uses: actions/upload-artifact@v4
         with:
           name: mac
@@ -73,7 +68,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - name: 构建并验证签名 APK
-        working-directory: android-claude
+        working-directory: clients/android
         env:
           FROG_ANDROID_KEYSTORE_B64: ${{ secrets.FROG_ANDROID_KEYSTORE_B64 }}
           FROG_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.FROG_ANDROID_KEYSTORE_PASSWORD }}
@@ -102,24 +97,16 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: windows-claude/package-lock.json
-      - name: 构建 Windows 客户端
-        working-directory: windows-claude
-        shell: bash
-        run: |
-          npm ci --no-audit --no-fund
-          npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
-          npx electron-builder --win nsis --x64 --publish never
-          mkdir -p "$RUNNER_TEMP/frog-windows"
-          cp dist/frog-windows-setup.exe "$RUNNER_TEMP/frog-windows/"
+          dotnet-version: '8.0.x'
+      - name: 构建原生 Windows 客户端 (win-x64)
+        shell: pwsh
+        run: ./clients/windows/scripts/build-win.ps1 -Version "${{ github.ref_name }}".TrimStart('v') -Rid win-x64
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: ${{ runner.temp }}/frog-windows/
+          path: clients/windows/build/frog-windows-x64.zip
           if-no-files-found: error
 
   publish:
@@ -146,7 +133,7 @@ jobs:
           case "$tag" in
             *-*) channel=(--prerelease --latest=false) ;;
             *)
-              for file in frog-macos.zip frog-macos-appcast.xml frog-android.apk frog-windows-setup.exe; do
+              for file in frog-macos.zip frog-macos-appcast.xml frog-android.apk frog-windows-x64.zip; do
                 test -s "out/$file"
               done
               ;;

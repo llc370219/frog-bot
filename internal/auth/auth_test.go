@@ -67,11 +67,11 @@ func TestLoginFlow(t *testing.T) {
 	if r := do(t, "GET", srv.URL+"/api/stream", "", "", ""); r.StatusCode != 401 {
 		t.Fatalf("unauthenticated API: %d", r.StatusCode)
 	}
-	if r := do(t, "GET", srv.URL+"/", "", "", ""); r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/login" {
-		t.Fatalf("unauthenticated page should redirect: %d %s", r.StatusCode, r.Header.Get("Location"))
+	if r := do(t, "GET", srv.URL+"/", "", "", ""); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated root should return 401: %d", r.StatusCode)
 	}
-	if r := do(t, "GET", srv.URL+"/login", "", "", ""); r.StatusCode != 200 {
-		t.Fatalf("login page: %d", r.StatusCode)
+	if r := do(t, "GET", srv.URL+"/login", "", "", ""); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("removed /login page should return 401: %d", r.StatusCode)
 	}
 	if r := do(t, "POST", srv.URL+"/api/auth/login", `{"username":"admin","password":"wrong-pass"}`, "", ""); r.StatusCode != 401 {
 		t.Fatalf("wrong password: %d", r.StatusCode)

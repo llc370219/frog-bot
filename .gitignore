@@ -21,12 +21,7 @@ checkpoints/
 # Dependencies, builds, and generated archives
 node_modules/
 dist/
-# web/dist 里只提交占位文件，让 go:embed 在没构建前端时也能编译
-!/web/dist/
-/web/dist/*
-!/web/dist/.gitkeep
 build/
-!/windows-claude/build/
 coverage/
 *.tsbuildinfo
 *.zip
@@ -36,7 +31,9 @@ coverage/
 *.test
 *.out
 /bin/
-/ios-claude/Frameworks/
+clients/windows/Frog/bin/
+clients/windows/Frog/obj/
+/clients/ios/Frameworks/
 /frogbot
 /frog-bot
 /onefrog
@@ -49,7 +46,7 @@ coverage/
 .gradle/
 .build/
 xcuserdata/
-ios-claude/frog.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-android/local.properties
+clients/ios/frog.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+clients/android/local.properties
 *.jks
 *.keystore

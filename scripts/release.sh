@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
-# 打发布包：构建前端 → 打包进 Go 程序 → 交叉编译 → 压缩 → SHA256SUMS。
+# 打发布包：交叉编译 Go 服务端 → 压缩 → SHA256SUMS。
 # 用法：scripts/release.sh v0.1.2     输出在 dist/
 set -euo pipefail
 VERSION="${1:?用法: scripts/release.sh <版本号，例如 v0.1.2>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/dist"
 cd "$ROOT"
-
-(cd web && npm ci && npm run build)
-test -f web/dist/index.html || { echo "前端没有构建成功" >&2; exit 1; }
-touch web/dist/.gitkeep  # vite 会清空 dist，占位文件放回去（它被 git 跟踪）
 
 rm -rf "$OUT" && mkdir -p "$OUT"
 CHANNEL="正式版"; case "$VERSION" in *-*) CHANNEL="测试版" ;; esac

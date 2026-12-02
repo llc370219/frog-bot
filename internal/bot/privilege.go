@@ -143,7 +143,7 @@ func (p *Privilege) action(ctx context.Context, action, password string) error {
 	return err
 }
 
-// SyncPassword 在网页上改登录密码时同步给提权助手（没装或没配置时忽略）。
+// SyncPassword 在客户端修改登录密码时同步给提权助手（没装或没配置时忽略）。
 func SyncPassword(old, next string) error {
 	p := currentPrivilege()
 	if p == nil || !p.Client.Installed() {

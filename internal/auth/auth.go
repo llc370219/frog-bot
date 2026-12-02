@@ -46,7 +46,7 @@ type file struct {
 }
 
 type Auth struct {
-	// OnPasswordChange 在网页上改密码、保存之前调用（例如同步给提权助手）；返回错误则不改。
+	// OnPasswordChange 在客户端改密码、保存之前调用（例如同步给提权助手）；返回错误则不改。
 	OnPasswordChange func(old, next string) error
 
 	path string
@@ -290,7 +290,7 @@ func (a *Auth) check(username, password string) bool {
 	return userOK && passOK
 }
 
-// ChangePassword 校验旧密码后设置新密码，所有旧会话失效。返回给当前浏览器的新 Cookie 值。
+// ChangePassword 校验旧密码后设置新密码，所有旧会话失效。返回给当前客户端的新 Cookie 值。
 func (a *Auth) ChangePassword(old, next string) (string, error) {
 	if !a.check(a.Username(), old) {
 		return "", errors.New("当前密码不对")

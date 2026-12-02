@@ -123,7 +123,7 @@ func TestClientRelayAskAndReply(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(bs.Close)
-		srv := httptest.NewServer(LocalOnly(bs.Handler(nil)))
+		srv := httptest.NewServer(LocalOnly(bs.Handler()))
 		t.Cleanup(srv.Close)
 		return bs, srv
 	}

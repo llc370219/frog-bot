@@ -324,7 +324,7 @@ func TestInteractionEndpoints(t *testing.T) {
 	b := newBot(t, dir, &fakeAI{agent: blockingAgent})
 	b.Start()
 	defer b.Close()
-	srv := httptest.NewServer(b.Handler(""))
+	srv := httptest.NewServer(b.Handler())
 	defer srv.Close()
 
 	var buf bytes.Buffer

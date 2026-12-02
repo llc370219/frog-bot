@@ -39,7 +39,7 @@ func TestBotsKeepSeparateConversationsAndTasksAcrossRestart(t *testing.T) {
 		return bs
 	}
 	bs := open()
-	h := bs.Handler(nil)
+	h := bs.Handler()
 	request := func(method, path, body string, want int) string {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -109,7 +109,7 @@ func TestBotsKeepSeparateConversationsAndTasksAcrossRestart(t *testing.T) {
 	bs.Close()
 
 	bs = open()
-	h = bs.Handler(nil)
+	h = bs.Handler()
 	if got := request("GET", "/api/bots", "", http.StatusOK); !strings.Contains(got, "Reviewer renamed") {
 		t.Fatalf("Bot list did not survive restart: %s", got)
 	}
@@ -138,7 +138,7 @@ func TestDeleteBotStopsWorkAndSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bs.Close()
-	h := bs.Handler(nil)
+	h := bs.Handler()
 	request := func(method, path string, status int) string {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(`{"name":"Temporary"}`))
@@ -189,7 +189,7 @@ func TestDeleteBotStopsWorkAndSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	h = reopened.Handler(nil)
+	h = reopened.Handler()
 	request("GET", path+"/info", http.StatusNotFound)
 	if got := request("GET", "/api/bots", http.StatusOK); strings.Contains(got, p.ID) {
 		t.Fatalf("deleted Bot returned after restart: %s", got)

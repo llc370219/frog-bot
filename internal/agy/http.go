@@ -40,6 +40,26 @@ func (h *Hub) Handler() http.Handler {
 		writeJSON(w, st, err)
 	})
 
+	mux.HandleFunc("GET /api/agy/fs/dirs", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		showHidden := q.Get("show_hidden") == "1" || q.Get("show_hidden") == "true"
+		discover := q.Get("discover") == "1" || q.Get("discover") == "true"
+		res, err := h.BrowseDirs(q.Get("path"), showHidden, discover)
+		writeJSON(w, res, err)
+	})
+
+	mux.HandleFunc("POST /api/agy/fs/dirs", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Parent string `json:"parent"`
+			Name   string `json:"name"`
+		}
+		if !decodeJSON(w, r, &body, 8192) {
+			return
+		}
+		entry, err := h.CreateSubDir(body.Parent, body.Name)
+		writeJSON(w, entry, err)
+	})
+
 	mux.HandleFunc("GET /api/agy/projects", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, h.ListProjects(), nil)
 	})

@@ -226,12 +226,13 @@ type sessionRuntime struct {
 }
 
 type agentDynamicCaps struct {
-	modes    []ModeOption
-	models   []ModelOption
-	commands []CommandOption
-	defMode  string
-	defModel string
-	version  string
+	modes     []ModeOption
+	models    []ModelOption
+	commands  []CommandOption
+	defMode   string
+	defModel  string
+	defEffort string
+	version   string
 }
 
 // Hub 统一管理本机多款 Coding Agent CLI（agy / Claude Code / Codex / Pi / Gemini / OpenCode）的项目、会话与实时事件流。
@@ -944,11 +945,30 @@ func (h *Hub) Status(ctx context.Context) StatusView {
 		}
 	}
 
-	// 若当前激活的是 ACP 类 CLI（如 agy），顺带预热连接以拉取版本号
+	// 若当前激活的是 ACP 类 CLI（如 agy），顺带预热连接以拉取版本号与模型列表
 	if chosen.Installed {
 		if sp, ok := findAgentSpec(chosen.ID); ok && sp.Protocol == "acp" {
 			if c, err := h.ensureACPClient(chosen.ID); err == nil && c.agentVer != "" {
 				chosen.Version = c.agentVer
+			}
+		}
+	}
+	// 若已安装 Antigravity (agy) 但尚未缓存模型列表，通过 `agy models` 快速发现真实模型与 Effort 变体
+	for i := range discovered {
+		if discovered[i].ID == "agy" && discovered[i].Installed && len(discovered[i].Models) == 0 && discovered[i].Path != "" {
+			if probed := probeAgyModels(ctx, discovered[i].Path); len(probed) > 0 {
+				discovered[i].Models = probed
+				h.mu.Lock()
+				if h.agentCaps["agy"] == nil {
+					h.agentCaps["agy"] = &agentDynamicCaps{}
+				}
+				if len(h.agentCaps["agy"].models) == 0 {
+					h.agentCaps["agy"].models = slices.Clone(probed)
+				}
+				h.mu.Unlock()
+				if chosen.ID == "agy" {
+					chosen.Models = slices.Clone(probed)
+				}
 			}
 		}
 	}
@@ -1099,6 +1119,10 @@ func (h *Hub) captureCapabilitiesLocked(agentID string, resp acpSessionMetaResp)
 			}
 			if cfg.CurrentValue != "" && cap.defModel == "" {
 				cap.defModel = cfg.CurrentValue
+			}
+		case "thought_level", "effort", "reasoning_effort":
+			if cfg.CurrentValue != "" && cap.defEffort == "" {
+				cap.defEffort = strings.ToLower(strings.TrimSpace(cfg.CurrentValue))
 			}
 		}
 	}
@@ -1675,20 +1699,22 @@ func (h *Hub) getOrCreateRuntimeLocked(id, projectID, cwd, agentID string) *sess
 		cwd = h.projects[0].Path
 	}
 	cap := h.agentCaps[agentID]
-	defMode, defModel := "auto", ""
+	defMode, defModel, defEffort := "auto", "", ""
 	if cap != nil {
 		defMode = cap.defMode
 		defModel = cap.defModel
+		defEffort = cap.defEffort
 	}
 	rt := &sessionRuntime{
-		id:        id,
-		projectID: projectID,
-		cwd:       cwd,
-		agent:     agentID,
-		mode:      defMode,
-		model:     defModel,
-		updatedAt: time.Now(),
-		subs:      map[chan StreamEvent]struct{}{},
+		id:            id,
+		projectID:     projectID,
+		cwd:           cwd,
+		agent:         agentID,
+		mode:          defMode,
+		model:         defModel,
+		thinkingDepth: defEffort,
+		updatedAt:     time.Now(),
+		subs:          map[chan StreamEvent]struct{}{},
 	}
 	if ni, ok := h.nativeCache[id]; ok {
 		if ni.NativeID != "" {
@@ -2031,7 +2057,7 @@ func (h *Hub) getOrCreateClaudeRunner(rt *sessionRuntime) (*claudeSessionRunner,
 		h.mu.Unlock()
 		return r, nil
 	}
-	cwd, mode, model, nativeID, sid := rt.cwd, rt.mode, rt.model, rt.nativeID, rt.id
+	cwd, mode, model, effort, nativeID, sid := rt.cwd, rt.mode, rt.model, rt.thinkingDepth, rt.nativeID, rt.id
 	h.mu.Unlock()
 
 	exe, err := ResolveAgentBinary("claude")
@@ -2043,6 +2069,7 @@ func (h *Hub) getOrCreateClaudeRunner(rt *sessionRuntime) (*claudeSessionRunner,
 		cwd:      cwd,
 		mode:     mode,
 		model:    model,
+		effort:   effort,
 		nativeID: nativeID,
 		wrapCmd:  h.cfg.WrapCmd,
 		onDelta: func(kind, text string) {
@@ -2175,9 +2202,9 @@ func (h *Hub) UpdateSessionOptions(ctx context.Context, sessionID, mode, model, 
 	thinkingDepth = strings.ToLower(strings.TrimSpace(thinkingDepth))
 	if thinkingDepth != "" {
 		switch thinkingDepth {
-		case "off", "low", "medium", "high":
+		case "off", "low", "medium", "high", "xhigh", "max":
 		default:
-			return SessionSummary{}, fmt.Errorf("thinking_depth 仅支持 off/low/medium/high")
+			return SessionSummary{}, fmt.Errorf("thinking_depth 仅支持 off/low/medium/high/xhigh/max")
 		}
 	}
 
@@ -2201,12 +2228,16 @@ func (h *Hub) UpdateSessionOptions(ctx context.Context, sessionID, mode, model, 
 				}
 			}
 		}
+		if thinkingDepth != "" && thinkingDepth != "off" {
+			// agy ACP 通过 thought_level configOption 切换 Effort 档位（若当前模型如 Orchestrator 不支持则静默忽略）
+			_ = c.call(callCtx, "session/set_config_option", map[string]any{"sessionId": sessionID, "configId": "thought_level", "value": thinkingDepth}, nil)
+		}
 	case "claude":
 		h.mu.Lock()
 		runner := h.claudeRuns[sessionID]
 		h.mu.Unlock()
 		if runner != nil {
-			runner.Reconfigure(mode, model)
+			runner.Reconfigure(mode, model, thinkingDepth)
 		}
 	case "pi":
 		h.mu.Lock()
@@ -2524,6 +2555,8 @@ func (h *Hub) executeOneTurn(rt *sessionRuntime, text string) {
 			cwd := rt.cwd
 			mode := rt.mode
 			model := rt.model
+			effort := rt.thinkingDepth
+			fastMode := rt.fastMode
 			h.mu.Unlock()
 
 			approval, sb := codexModeParams(mode)
@@ -2538,6 +2571,12 @@ func (h *Hub) executeOneTurn(rt *sessionRuntime, text string) {
 			_ = sb
 			if model != "" && model != "default" {
 				params["model"] = model
+			}
+			if effort != "" && effort != "off" {
+				params["effort"] = effort
+			}
+			if fastMode {
+				params["serviceTier"] = "fast"
 			}
 			var turnRes struct {
 				Turn struct {

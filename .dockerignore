@@ -8,8 +8,8 @@
 **/build
 **/.build
 **/.gradle
-android
-mac
+clients
+assets
 .env*
 **/.env*
 *.env

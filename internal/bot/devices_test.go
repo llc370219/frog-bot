@@ -69,7 +69,7 @@ func TestDevicePairChatStreamAndCollaboration(t *testing.T) {
 	}
 	a := open(first, second, "alpha", "beta")
 	b := open(second, first, "beta", "alpha")
-	ui := httptest.NewServer(LocalOnly(a.Handler(nil)))
+	ui := httptest.NewServer(LocalOnly(a.Handler()))
 	defer ui.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

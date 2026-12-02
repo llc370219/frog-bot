@@ -52,7 +52,6 @@ type cliConfig struct {
 	Mode       string `json:"mode,omitempty"`        // "local" | "server"
 	Addr       string `json:"addr,omitempty"`        // 例如 "127.0.0.1:8080" 或 "0.0.0.0:8080"
 	Port       int    `json:"port,omitempty"`        // 例如 8080
-	NoBrowser  bool   `json:"no_browser,omitempty"`
 	AutoRemote *bool  `json:"auto_remote,omitempty"` // 默认 true
 }
 
@@ -189,7 +188,7 @@ func resolveSelfExecutable() (string, error) {
 }
 
 func buildServeArgs(env cliEnv, cfg cliConfig) []string {
-	args := []string{"run", "-no-browser", "-data", env.dataDir}
+	args := []string{"run", "-data", env.dataDir}
 	if strings.EqualFold(cfg.Mode, "server") {
 		args = append(args, "-server")
 	}
@@ -231,7 +230,6 @@ func printCLIHelp() {
   frog restart             重启服务
   frog status              查看运行状态、远程穿透、已装 CLI 与自启状态（别名 st）
   frog logs [-f] [-n 80]   查看日志（-f 实时追踪，Ctrl+C 退出）
-  frog open                在浏览器打开网页管理界面
 
 手机配对与设备：
   frog pair                在终端直接打印二维码与连接码给手机扫码（别名 qr / connect）
@@ -295,9 +293,6 @@ func dispatchCLI(args []string) bool {
 	case "logs", "log":
 		cliLogs(rest)
 		return true
-	case "open":
-		cliOpen(rest)
-		return true
 	case "pair", "qr", "connect":
 		cliPair(rest)
 		return true
@@ -351,7 +346,7 @@ func dispatchCLI(args []string) bool {
 		return true
 	default:
 		if strings.HasPrefix(args[0], "-") {
-			// 兼容旧版直接传 flag（如 frogbot -server / -addr / -port / -no-browser）
+			// 兼容旧版直接传 flag（如 frogbot -server / -addr / -port）
 			return false
 		}
 		fmt.Fprintf(os.Stderr, "未知命令：%s\n\n运行 frog help 查看可用指令。\n", args[0])
@@ -360,7 +355,7 @@ func dispatchCLI(args []string) bool {
 	}
 }
 
-// ---------- start / stop / restart / status / logs / open ----------
+// ---------- start / stop / restart / status / logs ----------
 
 func cliStart(args []string) {
 	fl := flag.NewFlagSet("start", flag.ExitOnError)
@@ -463,7 +458,7 @@ func startDaemon(env cliEnv, cfg cliConfig) error {
 	cmd := exec.Command(exe, serveArgs...)
 	cmd.Stdout = logF
 	cmd.Stderr = logF
-	cmd.Env = append(os.Environ(), "FROGBOT_NO_BROWSER=1", "FROGBOT_LOG_FILE="+env.logFile)
+	cmd.Env = append(os.Environ(), "FROGBOT_LOG_FILE="+env.logFile)
 	if cfg.AutoRemote != nil && !*cfg.AutoRemote {
 		cmd.Env = append(cmd.Env, "FROGBOT_AUTO_REMOTE=0")
 	}
@@ -494,7 +489,7 @@ func waitAndPrintStarted(env cliEnv) error {
 				}
 			}
 			fmt.Printf("✓ frog %s 已在后台启动（PID %d · %s）\n", live.Version, live.PID, modeLabel(live.Mode))
-			fmt.Printf("  管理页面：%s\n", live.URL)
+			fmt.Printf("  服务地址：%s\n", live.URL)
 			if live.Remote != nil && live.Remote.StatusText != "" {
 				fmt.Printf("  远程连接：%s\n", live.Remote.StatusText)
 			}
@@ -652,7 +647,7 @@ func printStatus(env cliEnv, asJSON bool) {
 		up := formatDurationBrief(time.Since(live.StartedAt))
 		info := []string{
 			fmt.Sprintf("frog %s   ● 运行中（PID %d · 运行 %s · %s）", live.Version, live.PID, up, modeLabel(live.Mode)),
-			fmt.Sprintf("管理页面：%s", live.URL),
+			fmt.Sprintf("服务地址：%s", live.URL),
 		}
 		if live.Remote != nil && live.Remote.StatusText != "" {
 			info = append(info, fmt.Sprintf("远程穿透：%s（已配对 %d 台）", live.Remote.StatusText, len(live.Remote.Devices)))
@@ -848,21 +843,6 @@ func tailLogFile(ctx context.Context, path string, n int, follow bool, w io.Writ
 	}
 }
 
-func cliOpen(args []string) {
-	fl := flag.NewFlagSet("open", flag.ExitOnError)
-	dataFlag := fl.String("data", "", "数据目录")
-	_ = fl.Parse(args)
-	env := resolveCLIEnv(*dataFlag)
-	_, live, err := connectLiveControl(env.dataDir)
-	if err != nil || live == nil {
-		fatal("frog 当前未运行，请先执行 frog start")
-	}
-	fmt.Printf("正在打开 %s …\n", live.URL)
-	if err := openBrowser(live.URL); err != nil {
-		fmt.Printf("无法自动打开浏览器（%v），请手动访问：%s\n", err, live.URL)
-	}
-}
-
 // ---------- pair / devices ----------
 
 func cliPair(args []string) {
@@ -915,7 +895,7 @@ func runPair(env cliEnv, noQR, plain, autoStart bool) error {
 	}
 	fmt.Printf("\n  连接码（有效期至 %s，10 分钟内有效）：\n", pair.ExpiresAt.Local().Format("15:04:05"))
 	fmt.Printf("  %s\n\n", pair.PairCode)
-	fmt.Println("  在 iOS / Mac / Android / Windows 客户端点击「扫码 / 粘贴连接码」即可端到端加密接入。")
+	fmt.Println("  在 iOS / macOS / Android 客户端点击「扫码 / 粘贴连接码」即可端到端加密接入。")
 	fmt.Println()
 	return nil
 }
@@ -1587,7 +1567,7 @@ func cliMenuMain() {
 		if live != nil {
 			info := []string{
 				fmt.Sprintf("frog %s   ● 运行中（PID %d · %s）", live.Version, live.PID, modeLabel(live.Mode)),
-				fmt.Sprintf("网页管理：%s", live.URL),
+				fmt.Sprintf("服务地址：%s", live.URL),
 			}
 			if live.Remote != nil && live.Remote.StatusText != "" {
 				info = append(info, fmt.Sprintf("远程穿透：%s（已配对 %d 台）", live.Remote.StatusText, len(live.Remote.Devices)))
@@ -1612,8 +1592,8 @@ func cliMenuMain() {
 			fmt.Println("  [3] 查看实时日志          [4] 检查并一键更新")
 			fmt.Println("  [5] 管理已配对设备        [6] 常用配置")
 			fmt.Println("  [7] 重置登录密码          [8] 开机自启：" + map[bool]string{true: "已开启（点此管理）", false: "未开启（点此开启）"}[installedSvc])
-			fmt.Println("  [9] 环境自检 (doctor)     [o] 打开网页管理")
-			fmt.Println("  [s] 停止服务              [0] 退出面板")
+			fmt.Println("  [9] 环境自检 (doctor)     [s] 停止服务")
+			fmt.Println("  [0] 退出面板")
 		} else {
 			fmt.Println("  [1] 后台启动服务          [2] 启动并生成手机配对二维码")
 			fmt.Println("  [3] 查看历史日志          [4] 检查并一键更新")
@@ -1713,12 +1693,6 @@ func cliMenuMain() {
 			}
 		case "9":
 			v2DoctorMain([]string{"-data", env.dataDir})
-		case "o":
-			if live != nil {
-				if err := openBrowser(live.URL); err != nil {
-					fmt.Printf("请手动打开：%s\n", live.URL)
-				}
-			}
 		case "s":
 			if live != nil {
 				if err := stopDaemon(env); err != nil {

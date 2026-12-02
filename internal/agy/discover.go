@@ -3,7 +3,11 @@ package agy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -452,4 +456,388 @@ func probeCLIVersion(exePath string) string {
 	}
 	line := firstNonEmptyLine(string(bytes.TrimSpace(out)))
 	return truncateRunes(strings.TrimSpace(line), 48)
+}
+
+var (
+	agyModelsCacheMu sync.Mutex
+	agyModelsCache   struct {
+		exe    string
+		at     time.Time
+		models []ModelOption
+	}
+)
+
+// parseAgyModelsOutput 解析 `agy models` 输出的制表符分隔列表（`<id>\t<name>`）。
+func parseAgyModelsOutput(raw string) []ModelOption {
+	var out []ModelOption
+	seen := map[string]bool{}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		id, name, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		id = strings.TrimSpace(id)
+		name = strings.TrimSpace(name)
+		if id == "" || strings.ContainsAny(id, " \r\n") || seen[id] {
+			continue
+		}
+		if name == "" {
+			name = id
+		}
+		seen[id] = true
+		out = append(out, ModelOption{ID: id, Name: name})
+	}
+	return out
+}
+
+func probeAgyModels(ctx context.Context, exePath string) []ModelOption {
+	if exePath == "" {
+		return nil
+	}
+	agyModelsCacheMu.Lock()
+	if agyModelsCache.exe == exePath && time.Since(agyModelsCache.at) < 5*time.Minute && len(agyModelsCache.models) > 0 {
+		cached := slices.Clone(agyModelsCache.models)
+		agyModelsCacheMu.Unlock()
+		return cached
+	}
+	agyModelsCacheMu.Unlock()
+
+	pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(pctx, exePath, "models")
+	cmd.Env = buildChildEnv(exePath)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	parsed := parseAgyModelsOutput(string(out))
+	if len(parsed) == 0 {
+		return nil
+	}
+	agyModelsCacheMu.Lock()
+	agyModelsCache.exe = exePath
+	agyModelsCache.at = time.Now()
+	agyModelsCache.models = slices.Clone(parsed)
+	agyModelsCacheMu.Unlock()
+	return parsed
+}
+
+// AgyUsageBucket 描述 `agy usage --json` 返回的单个额度窗口（如 5h / weekly）。
+type AgyUsageBucket struct {
+	ID           string  `json:"id"`
+	Label        string  `json:"label"`
+	Window       string  `json:"window"`
+	RemainingPct float64 `json:"remaining_pct"`
+	ResetTime    string  `json:"reset_time,omitempty"`
+}
+
+// AgyUsageGroup 描述 `agy usage --json` 返回的一组模型共享额度池（如 Gemini Models / Claude and GPT models）。
+type AgyUsageGroup struct {
+	Name    string           `json:"name"`
+	Short   string           `json:"short"`
+	Buckets []AgyUsageBucket `json:"buckets"`
+}
+
+var (
+	agyUsageCacheMu sync.Mutex
+	agyUsageCache   struct {
+		exe    string
+		at     time.Time
+		groups []AgyUsageGroup
+	}
+)
+
+func shortUsageGroupName(raw string) string {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.Contains(lower, "gemini"):
+		return "Gemini"
+	case strings.Contains(lower, "claude") && strings.Contains(lower, "gpt"):
+		return "Claude/GPT"
+	case strings.Contains(lower, "claude"):
+		return "Claude"
+	case strings.Contains(lower, "gpt") || strings.Contains(lower, "codex"):
+		return "GPT"
+	default:
+		s := strings.TrimSpace(raw)
+		s = strings.TrimSuffix(s, " Models")
+		s = strings.TrimSuffix(s, " models")
+		return strings.TrimSpace(s)
+	}
+}
+
+func shortUsageWindowLabel(win, name string) string {
+	lw := strings.ToLower(strings.TrimSpace(win))
+	ln := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case lw == "5h" || strings.Contains(ln, "five hour") || strings.Contains(ln, "5-hour") || strings.Contains(ln, "5h"):
+		return "5h"
+	case lw == "weekly" || lw == "7d" || strings.Contains(ln, "weekly") || strings.Contains(ln, "7-day"):
+		return "周"
+	case lw == "daily" || lw == "24h" || strings.Contains(ln, "daily"):
+		return "日"
+	case lw != "":
+		return lw
+	default:
+		return ""
+	}
+}
+
+func usageWindowSortRank(label string) int {
+	switch label {
+	case "5h":
+		return 0
+	case "日", "今日":
+		return 1
+	case "周", "7d":
+		return 2
+	default:
+		return 3
+	}
+}
+
+func parseAgyUsageJSON(raw []byte) []AgyUsageGroup {
+	var envelope struct {
+		Status  string `json:"status"`
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						ID                string  `json:"id"`
+						Name              string  `json:"name"`
+						Window            string  `json:"window"`
+						RemainingFraction float64 `json:"remaining_fraction"`
+						ResetTime         string  `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	// 某些 CLI 会在 JSON 前输出 spinner/提示行，找到第一个 '{' 再解析
+	idx := bytes.IndexByte(raw, '{')
+	if idx < 0 {
+		return nil
+	}
+	if err := json.Unmarshal(raw[idx:], &envelope); err != nil {
+		return nil
+	}
+	var out []AgyUsageGroup
+	for _, g := range envelope.Command.Data.Groups {
+		var buckets []AgyUsageBucket
+		for _, b := range g.Buckets {
+			pct := math.Round(b.RemainingFraction * 100.0)
+			if pct < 0 {
+				pct = 0
+			}
+			if pct > 100 {
+				pct = 100
+			}
+			reset := strings.TrimSpace(b.ResetTime)
+			if strings.HasPrefix(reset, "1970-01-01") {
+				reset = ""
+			}
+			label := shortUsageWindowLabel(b.Window, b.Name)
+			buckets = append(buckets, AgyUsageBucket{
+				ID:           b.ID,
+				Label:        label,
+				Window:       b.Window,
+				RemainingPct: pct,
+				ResetTime:    reset,
+			})
+		}
+		if len(buckets) == 0 {
+			continue
+		}
+		sort.SliceStable(buckets, func(i, j int) bool {
+			return usageWindowSortRank(buckets[i].Label) < usageWindowSortRank(buckets[j].Label)
+		})
+		out = append(out, AgyUsageGroup{
+			Name:    strings.TrimSpace(g.Name),
+			Short:   shortUsageGroupName(g.Name),
+			Buckets: buckets,
+		})
+	}
+	return out
+}
+
+// ProbeAgyUsage 调用 `agy usage --json` 获取真实的多模型池 / 多窗口剩余额度，并做 2 分钟缓存。
+func ProbeAgyUsage(ctx context.Context, exePath string) []AgyUsageGroup {
+	if exePath == "" {
+		return nil
+	}
+	agyUsageCacheMu.Lock()
+	if agyUsageCache.exe == exePath && time.Since(agyUsageCache.at) < 2*time.Minute && len(agyUsageCache.groups) > 0 {
+		cached := slices.Clone(agyUsageCache.groups)
+		agyUsageCacheMu.Unlock()
+		return cached
+	}
+	agyUsageCacheMu.Unlock()
+
+	pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(pctx, exePath, "usage", "--json")
+	cmd.Env = buildChildEnv(exePath)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	parsed := parseAgyUsageJSON(out)
+	if len(parsed) == 0 {
+		return nil
+	}
+	agyUsageCacheMu.Lock()
+	agyUsageCache.exe = exePath
+	agyUsageCache.at = time.Now()
+	agyUsageCache.groups = slices.Clone(parsed)
+	agyUsageCacheMu.Unlock()
+	return parsed
+}
+
+// ProbeCodexRateLimits 被动只读扫描 `~/.codex/sessions/**/rollout-*.jsonl` 最新尾部事件，
+// 提取 Codex 官方记录的 5h / 7d 剩余额度窗口（绝不触碰任何凭证或发起主动 API 探测）。
+func ProbeCodexRateLimits(homeDir string) []AgyUsageBucket {
+	if strings.TrimSpace(homeDir) == "" {
+		var err error
+		homeDir, err = os.UserHomeDir()
+		if err != nil || homeDir == "" {
+			return nil
+		}
+	}
+	root := filepath.Join(homeDir, ".codex", "sessions")
+	type cand struct {
+		path string
+		mod  time.Time
+	}
+	var cands []cand
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".jsonl") {
+			return nil
+		}
+		if info, e := d.Info(); e == nil {
+			cands = append(cands, cand{path: p, mod: info.ModTime()})
+		}
+		return nil
+	})
+	if len(cands) == 0 {
+		return nil
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
+	now := time.Now()
+	for i := 0; i < len(cands) && i < 5; i++ {
+		raw := readFileTail(cands[i].path, 128<<10)
+		if len(raw) == 0 {
+			continue
+		}
+		if buckets := parseCodexRateLimitsJSONL(raw, now); len(buckets) > 0 {
+			return buckets
+		}
+	}
+	return nil
+}
+
+func readFileTail(path string, maxBytes int64) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return nil
+	}
+	off := int64(0)
+	if info.Size() > maxBytes {
+		off = info.Size() - maxBytes
+	}
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return nil
+	}
+	data, _ := io.ReadAll(io.LimitReader(f, maxBytes))
+	return data
+}
+
+func parseCodexRateLimitsJSONL(raw []byte, now time.Time) []AgyUsageBucket {
+	type rlWin struct {
+		UsedPercent   *float64 `json:"used_percent"`
+		WindowMinutes int      `json:"window_minutes"`
+		ResetsAt      int64    `json:"resets_at"`
+	}
+	type rlBlock struct {
+		Primary   *rlWin `json:"primary"`
+		Secondary *rlWin `json:"secondary"`
+	}
+	type lineObj struct {
+		RateLimits *rlBlock `json:"rate_limits"`
+		Payload    *struct {
+			RateLimits *rlBlock `json:"rate_limits"`
+		} `json:"payload"`
+	}
+	lines := bytes.Split(raw, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		ln := bytes.TrimSpace(lines[i])
+		if len(ln) == 0 || !bytes.Contains(ln, []byte("rate_limits")) {
+			continue
+		}
+		var obj lineObj
+		if json.Unmarshal(ln, &obj) != nil {
+			continue
+		}
+		rl := obj.RateLimits
+		if rl == nil && obj.Payload != nil {
+			rl = obj.Payload.RateLimits
+		}
+		if rl == nil {
+			continue
+		}
+		var out []AgyUsageBucket
+		addWin := func(id, defLabel string, w *rlWin) {
+			if w == nil || w.UsedPercent == nil {
+				return
+			}
+			rem := math.Round(100.0 - *w.UsedPercent)
+			if w.ResetsAt > 0 && now.Unix() >= w.ResetsAt {
+				rem = 100
+			}
+			if rem < 0 {
+				rem = 0
+			}
+			if rem > 100 {
+				rem = 100
+			}
+			label := defLabel
+			switch {
+			case w.WindowMinutes > 0 && w.WindowMinutes <= 360:
+				label = fmt.Sprintf("%dh", max(1, w.WindowMinutes/60))
+			case w.WindowMinutes >= 10000:
+				label = "周"
+			case w.WindowMinutes >= 1300 && w.WindowMinutes <= 1500:
+				label = "日"
+			}
+			reset := ""
+			if w.ResetsAt > 0 {
+				reset = time.Unix(w.ResetsAt, 0).UTC().Format(time.RFC3339)
+			}
+			out = append(out, AgyUsageBucket{
+				ID:           id,
+				Label:        label,
+				Window:       label,
+				RemainingPct: rem,
+				ResetTime:    reset,
+			})
+		}
+		addWin("codex-5h", "5h", rl.Primary)
+		addWin("codex-7d", "周", rl.Secondary)
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
 }

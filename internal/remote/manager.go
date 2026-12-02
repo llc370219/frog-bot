@@ -976,7 +976,7 @@ func (m *Manager) tunnelHTTPHandler() http.Handler {
 			return
 		}
 
-		// 防跨站请求伪造（供外部 sing-box 浏览器访问内网面板时防护；原生 App 无 Origin 头直接放行）
+		// 防跨站请求伪造（原生客户端无 Origin 头直接放行）
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				u, err := url.Parse(origin)

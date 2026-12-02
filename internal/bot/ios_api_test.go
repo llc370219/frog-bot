@@ -22,7 +22,7 @@ func TestIOSBackendEndpoints(t *testing.T) {
 	}
 	defer bs.Close()
 
-	h := bs.Handler(nil)
+	h := bs.Handler()
 
 	doJSON := func(method, path string, payload any) *httptest.ResponseRecorder {
 		t.Helper()
@@ -186,5 +186,10 @@ func TestIOSBackendEndpoints(t *testing.T) {
 	}
 	if usage.UpdatedAt.IsZero() {
 		t.Fatalf("expected non-zero usage updated_at")
+	}
+	for _, it := range usage.Items {
+		if it.UsedText == "未安装" || it.Detail == "未检测到本地 CLI" {
+			t.Fatalf("usage summary must not emit uninstalled placeholder items: %+v", it)
+		}
 	}
 }

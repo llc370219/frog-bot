@@ -193,7 +193,7 @@ main() {
     local arch ver
     arch="$(detect_arch)"
     ver="${VERSION:-$(latest_version)}"
-    say "安装 Frog Bot 盲中继 $ver（linux/$arch），域名：$DOMAIN"
+    say "安装 Frog Bot 盲中继 ${ver}（linux/${arch}），域名：${DOMAIN}"
     WORK_DIR="$(mktemp -d)"; trap 'rm -rf "${WORK_DIR:-}"' EXIT
     bin_src="$(download_binary "$ver" "$arch" "$WORK_DIR" | tail -n1)"
   fi

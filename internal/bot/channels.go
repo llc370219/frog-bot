@@ -141,7 +141,7 @@ func (p *channelPool) key(id, url string) string {
 	return ""
 }
 
-// save 用网页提交的完整渠道列表替换渠道池。APIKey 为 nil 时沿用同一渠道、同一地址的旧密钥；空字符串清除。
+// save 用客户端提交的完整渠道列表替换渠道池。APIKey 为 nil 时沿用同一渠道、同一地址的旧密钥；空字符串清除。
 func (p *channelPool) save(list []APIChannel) ([]APIChannel, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

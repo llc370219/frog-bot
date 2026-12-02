@@ -9,22 +9,13 @@ permissions:
   contents: read
 
 jobs:
-  backend-web:
+  backend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
-      - run: npm ci --no-audit --no-fund
-        working-directory: web
-      - run: npm run build
-        working-directory: web
       - run: go vet ./...
       - run: go test -race ./...
       # Agent 沙箱必须真的在 Linux 上跑过（不能因为内核不支持而跳过）
@@ -42,12 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/build-app.sh
-        working-directory: mac-claude
-      - run: ditto -c -k --sequesterRsrc --keepParent mac-claude/build/frog.app mac-claude/build/frog-macos.zip
+        working-directory: clients/macos
+      - run: ditto -c -k --sequesterRsrc --keepParent clients/macos/build/frog.app clients/macos/build/frog-macos.zip
       - uses: actions/upload-artifact@v4
         with:
           name: frog-macos
-          path: mac-claude/build/frog-macos.zip
+          path: clients/macos/build/frog-macos.zip
 
   android:
     runs-on: ubuntu-latest
@@ -59,11 +50,11 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew --no-daemon :app:assembleRelease
-        working-directory: android-claude
+        working-directory: clients/android
       - uses: actions/upload-artifact@v4
         with:
           name: frog-android
-          path: android-claude/app/build/outputs/apk/release/app-release.apk
+          path: clients/android/app/build/outputs/apk/release/app-release.apk
 
   ios:
     runs-on: macos-15
@@ -73,10 +64,25 @@ jobs:
         with:
           go-version: '1.26.x'
       - name: 编译内置 sing-box 核心 (FrogBox.xcframework)
-        run: bash ios-claude/scripts/build-frogbox.sh
+        run: bash clients/ios/scripts/build-frogbox.sh
       - name: 编译 iOS 客户端（模拟器，不签名）
         run: |
-          xcodebuild -project ios-claude/frog.xcodeproj -scheme frog -configuration Debug \
+          xcodebuild -project clients/ios/frog.xcodeproj -scheme frog -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios \
             CODE_SIGNING_ALLOWED=NO build | tail -40
           test "${PIPESTATUS[0]}" = 0
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: 构建原生 Windows 客户端 (C# / WPF)
+        shell: pwsh
+        run: ./clients/windows/scripts/build-win.ps1 -Rid win-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frog-windows-x64
+          path: clients/windows/build/frog-windows-x64.zip

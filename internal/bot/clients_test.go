@@ -15,8 +15,8 @@ import (
 	"frogbot/internal/auth"
 )
 
-// Test real authenticated HTTP using browser/WebView cookie jars and the native
-// client's explicit Cookie header. No model or client UI is involved.
+// Test real authenticated HTTP using cookie jars and the native client's
+// explicit Cookie header. No model or client UI is involved.
 func TestClientsShareAuthenticatedMessagesAndResumeEvents(t *testing.T) {
 	dir := t.TempDir()
 	b, err := New(Config{DataDir: filepath.Join(dir, "data"), Workspace: filepath.Join(dir, "workspace")})
@@ -25,7 +25,7 @@ func TestClientsShareAuthenticatedMessagesAndResumeEvents(t *testing.T) {
 	}
 	defer b.Close()
 	bs := &Bots{main: b, runtimes: map[string]*Bot{defaultBotID: b},
-		handlers: map[string]*botEndpoint{defaultBotID: {Handler: b.Handler("")}}}
+		handlers: map[string]*botEndpoint{defaultBotID: {Handler: b.Handler()}}}
 	if err := auth.SetPassword(b.cfg.DataDir, "admin", "correct-horse"); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestClientsShareAuthenticatedMessagesAndResumeEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(a.Middleware(bs.Handler(nil)))
+	srv := httptest.NewServer(a.Middleware(bs.Handler()))
 	defer srv.Close()
 
 	request := func(client *http.Client, method, path, body, cookie string, want int) *http.Response {
@@ -148,7 +148,7 @@ func TestClientsShareAuthenticatedMessagesAndResumeEvents(t *testing.T) {
 	}
 	events := replay(clients[1], "", "", false)
 	if len(events) != 3 {
-		t.Fatalf("WebView replay: got %d events", len(events))
+		t.Fatalf("client replay: got %d events", len(events))
 	}
 	cursor := strconv.FormatInt(events[len(events)-1].Seq, 10)
 	request(native, "POST", base+"/messages", `{"text":"after-disconnect"}`, cookie, 200).Body.Close()

@@ -169,7 +169,7 @@ func TestPurgeDeleteRemovesData(t *testing.T) {
 		t.Fatal(err)
 	}
 	dataDir, ws := b.cfg.DataDir, b.cfg.Workspace
-	h := bs.Handler(nil)
+	h := bs.Handler()
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/bots/"+p.ID+"/paths", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), p.ID) {
@@ -198,7 +198,7 @@ func TestRootLegacyAPIRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bs.Close()
-	h := bs.Handler(nil)
+	h := bs.Handler()
 	for path, want := range map[string]int{"/api/stream": 404, "/api/info": 404, "/api/bots/main/info": 200,
 		"/api/settings": 200, "/api/health": 200, "/api/auth/me": 200} {
 		w := httptest.NewRecorder()

@@ -17,7 +17,7 @@ func TestChannelsAreSharedButModelChoicesArePerBot(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(bs.Close)
-	h := bs.Handler(nil)
+	h := bs.Handler()
 	request := func(method, path, body string, want int) string {
 		t.Helper()
 		w := httptest.NewRecorder()

@@ -132,7 +132,7 @@ func TestCLIConfigEnvAndTailLogs(t *testing.T) {
 	}
 	serveArgs := buildServeArgs(env, cfg2)
 	joined := strings.Join(serveArgs, " ")
-	if !strings.Contains(joined, "-server") || !strings.Contains(joined, "-port 9090") || !strings.Contains(joined, "-no-browser") {
+	if !strings.Contains(joined, "-server") || !strings.Contains(joined, "-port 9090") {
 		t.Fatalf("unexpected buildServeArgs: %v", serveArgs)
 	}
 
@@ -186,13 +186,18 @@ func TestCLIConfigEnvAndTailLogs(t *testing.T) {
 }
 
 func TestDispatchCLILegacyFlagsFallthrough(t *testing.T) {
-	// 带传统 flag（如 -server / -addr）必须交给 serveMain 处理，不能被新 CLI 吞掉
+	// 带传统 flag（如 -server / -addr / -no-browser）必须交给 serveMain 处理，不能被新 CLI 吞掉
 	if dispatchCLI([]string{"-server"}) {
 		t.Fatalf("expected -server to fall through to legacy serveMain")
 	}
-	if dispatchCLI([]string{"-addr", "127.0.0.1:8080", "-no-browser"}) {
+	if dispatchCLI([]string{"-addr", "127.0.0.1:8080"}) {
 		t.Fatalf("expected -addr to fall through to legacy serveMain")
 	}
+	if dispatchCLI([]string{"-no-browser"}) {
+		t.Fatalf("expected -no-browser to fall through to legacy serveMain")
+	}
+	// 旧版 frog update / LaunchAgent / systemd unit 仍会传入 -no-browser，serveMain 必须静默兼容而不报错退出
+	serveMain([]string{"-no-browser", "-version"})
 }
 
 func TestRenderFrogBannerColorAndPlain(t *testing.T) {

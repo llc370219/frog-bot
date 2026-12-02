@@ -197,7 +197,7 @@ resolve_host_user() {
   if [ -n "$login_p" ]; then
     SVC_PATH="$SVC_PATH:$login_p"
   fi
-  say "使用宿主用户环境：$SVC_USER（HOME=$SVC_HOME）"
+  say "使用宿主用户环境：${SVC_USER}（HOME=${SVC_HOME}）"
 }
 
 own() { sandbox || chown -R "$SVC_USER:$SVC_GROUP" "$@"; }
@@ -232,7 +232,6 @@ FROGBOT_RUN_USER=$SVC_USER
 ADDR=$listen
 DATA_DIR=$DATA_ROOT/data
 WORKSPACE=$DATA_ROOT/workspace
-FROGBOT_NO_BROWSER=1
 MAX_CONCURRENT=4
 ENV
   chmod 640 "$ENV_FILE"
@@ -355,7 +354,7 @@ uninstall() {
     rm -rf "$DATA_ROOT" "$ETC_DIR"
     sandbox || userdel frogbot 2>/dev/null || true
   else
-    say "数据保留在 $DATA_ROOT，配置在 $ETC_DIR（彻底删除：curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sudo bash -s uninstall --purge）"
+    say "数据保留在 ${DATA_ROOT}，配置在 ${ETC_DIR}（彻底删除：curl -fsSL https://raw.githubusercontent.com/${REPO}/main/scripts/install.sh | sudo bash -s uninstall --purge）"
   fi
   [ -n "${DOMAIN:-}" ] && warn "Caddy 配置没有自动删除：/etc/caddy/Caddyfile"
   say "已卸载"
@@ -370,7 +369,7 @@ install_macos() {
   esac
   ver="${VERSION:-$(latest_version)}"
   name="frogbot_${ver}_darwin_${arch}.tar.gz"
-  say "安装 frog CLI $ver（darwin/$arch）"
+  say "安装 frog CLI ${ver}（darwin/${arch}）"
   tmpdir="$(mktemp -d)"; trap 'rm -rf "${tmpdir:-}"' EXIT
   if [ -n "${FROGBOT_ARTIFACT_DIR:-}" ]; then
     cp "$FROGBOT_ARTIFACT_DIR/$name" "$FROGBOT_ARTIFACT_DIR/SHA256SUMS" "$tmpdir/" || die "本地目录缺少发布包"
@@ -424,7 +423,7 @@ main() {
   arch="$(detect_arch)"
   ver="${VERSION:-$(latest_version)}"
   [ -x "$APP_DIR/frogbot" ] && upgrade=1
-  say "$( [ -n "$upgrade" ] && echo 升级 || echo 安装 ) frog $ver（linux/$arch）"
+  say "$( [ -n "$upgrade" ] && echo 升级 || echo 安装 ) frog ${ver}（linux/${arch}）"
 
   WORK_DIR="$(mktemp -d)"; trap 'rm -rf "${WORK_DIR:-}"' EXIT
   src="$(download "$ver" "$arch" "$WORK_DIR" | tail -n1)"
@@ -490,7 +489,7 @@ main() {
   shown_user="$(sed -n 's/.*"username": *"\([^"]*\)".*/\1/p' "$DATA_ROOT/data/auth.json" 2>/dev/null | head -n1)"
   cat <<DONE
 
-  █████ ████▄ ▄███▄ ▄████      frog $ver 已$( [ -n "$upgrade" ] && echo 升级 || echo 安装 )，服务名 frogbot（宿主用户：$SVC_USER）
+  █████ ████▄ ▄███▄ ▄████      frog ${ver} 已$( [ -n "$upgrade" ] && echo 升级 || echo 安装 )，服务名 frogbot（宿主用户：${SVC_USER}）
   ██▄▄  ██▄██ ██ ██ ██         访问地址：$url
   ██▀▀  ██▀█▄ ██ ██ ██ ██      用户名：  ${shown_user:-$ADMIN_USER}
   ██    ██ ██ ▀███▀ ▀████ ██

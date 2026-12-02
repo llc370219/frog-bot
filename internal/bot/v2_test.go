@@ -21,7 +21,7 @@ func TestV2FullStackEndpoints(t *testing.T) {
 	}
 	defer bs.Close()
 
-	h := bs.Handler(nil)
+	h := bs.Handler()
 	do := func(method, path string, body any) *httptest.ResponseRecorder {
 		var r *http.Request
 		if body != nil {

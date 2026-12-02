@@ -89,7 +89,7 @@ func OpenBots(cfg Config) (*Bots, error) {
 		return nil, err
 	}
 	bs := &Bots{main: main, workRoot: workspace + "-bots", profiles: []BotProfile{main.botProfile()}, network: network,
-		runtimes: map[string]*Bot{defaultBotID: main}, handlers: map[string]*botEndpoint{defaultBotID: {Handler: main.Handler("")}}}
+		runtimes: map[string]*Bot{defaultBotID: main}, handlers: map[string]*botEndpoint{defaultBotID: {Handler: main.Handler()}}}
 	main.coordinator = bs
 	if bs.agy, err = agy.NewHub(agy.Config{
 		DataDir:      cfg.DataDir,
@@ -134,7 +134,7 @@ func OpenBots(cfg Config) (*Bots, error) {
 			bs.Close()
 			return nil, fmt.Errorf("打开 Bot %s: %w", p.ID, err)
 		}
-		bs.runtimes[p.ID], bs.handlers[p.ID] = b, &botEndpoint{Handler: b.Handler("")}
+		bs.runtimes[p.ID], bs.handlers[p.ID] = b, &botEndpoint{Handler: b.Handler()}
 		b.coordinator = bs
 	}
 	for _, b := range bs.runtimes {
@@ -150,7 +150,7 @@ func OpenBots(cfg Config) (*Bots, error) {
 			}
 		}
 	}
-	apiOnly := bs.buildHandler(nil)
+	apiOnly := bs.buildHandler()
 	bs.remoteApp.Store(&apiOnly)
 	return bs, nil
 }
@@ -470,7 +470,7 @@ func (bs *Bots) setProfile(id string, p BotProfile) (BotProfile, error) {
 			b.Close()
 			return BotProfile{}, err
 		}
-		bs.runtimes[p.ID], bs.handlers[p.ID] = b, &botEndpoint{Handler: b.Handler("")}
+		bs.runtimes[p.ID], bs.handlers[p.ID] = b, &botEndpoint{Handler: b.Handler()}
 		b.coordinator = bs
 		b.Start()
 		if bs.v2 != nil {
@@ -481,20 +481,17 @@ func (bs *Bots) setProfile(id string, p BotProfile) (BotProfile, error) {
 	return p, nil
 }
 
-// Handler 是整个程序的 HTTP 入口：/api/bots/{id}/… 转给对应 Bot，/api/settings 等是全局设置，
-// 其余路径提供前端页面（ui 为 nil 时只提供 API）。访问控制（本机限制或登录）由调用方在外面包一层。
-func (bs *Bots) Handler(ui fs.FS) http.Handler {
-	h := bs.buildHandler(ui)
+// Handler 是整个程序的 HTTP API 入口：/api/bots/{id}/… 转给对应 Bot，/api/settings 等是全局设置。
+// 访问控制（本机限制或登录）由调用方在外面包一层。
+func (bs *Bots) Handler() http.Handler {
+	h := bs.buildHandler()
 	bs.remoteApp.Store(&h)
 	return h
 }
 
-func (bs *Bots) buildHandler(ui fs.FS) http.Handler {
+func (bs *Bots) buildHandler() http.Handler {
 	mux := http.NewServeMux()
-	mainAPI := bs.main.Handler("")
-	if ui != nil {
-		mux.Handle("/", spa(ui))
-	}
+	mainAPI := bs.main.Handler()
 	if bs.remote != nil {
 		admin := bs.remote.AdminHandler()
 		mux.Handle("/api/settings/remote", admin)
@@ -565,7 +562,7 @@ func (bs *Bots) buildHandler(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"api_version": 1, "version": currentVersion(),
-			"clients": []string{"web", "android", "macos"},
+			"clients": []string{"ios", "macos", "android"},
 			"auth":    map[string]any{"session": "cookie", "status_path": "/api/auth/me"},
 			"events":  map[string]any{"transport": "sse", "ws": "/api/v2/ws", "resume": "Last-Event-ID", "heartbeat_sec": 20},
 			"v2":      map[string]any{"ws": "/api/v2/ws", "status": "/api/v2/status", "doctor": "/api/v2/doctor", "mesh": "/api/v2/mesh/peers"},

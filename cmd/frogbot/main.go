@@ -1,10 +1,10 @@
-// frogbot：多个独立的 AI 助理 Bot，在浏览器里管理。
+// frogbot：自托管多 Bot AI 助理与 Coding 服务端。
 //
-//	本机模式（默认）：frogbot            只监听 127.0.0.1，自动打开浏览器，没有登录。
+//	本机模式（默认）：frogbot            只监听 127.0.0.1，免登录，供本机或扫码配对客户端连接。
 //	服务器模式：      frogbot -server    监听 0.0.0.0:8080，必须用用户名和密码登录。
 //	重置登录密码：    frogbot reset-password [-data 目录] [-user 用户名] [-password-stdin]
 //
-// 模型在网页的「设置」里配置；也可以用环境变量（优先于网页设置），见 README。
+// 模型可在客户端「设置」里配置；也可以用环境变量（优先于客户端设置），见 README。
 package main
 
 import (
@@ -15,7 +15,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -36,7 +35,6 @@ import (
 	"frogbot/internal/remote"
 	"frogbot/internal/rootd"
 	"frogbot/internal/sandbox"
-	"frogbot/web"
 )
 
 // version 由发布脚本用 -ldflags "-X main.version=..." 写入。
@@ -73,7 +71,7 @@ func serveMain(args []string) {
 	serverFlag := fl.Bool("server", false, "服务器模式：监听所有网卡，必须登录；也可用 FROGBOT_MODE=server")
 	dataFlag := fl.String("data", "", "数据目录（默认见 README）；也可用 DATA_DIR")
 	devicesFlag := fl.String("devices", "", "设备互联配置文件；默认读取数据目录下的 devices.json")
-	noBrowser := fl.Bool("no-browser", false, "启动后不自动打开浏览器；也可用 FROGBOT_NO_BROWSER=1")
+	_ = fl.Bool("no-browser", false, "兼容旧版参数（已默认不打开浏览器）")
 	showVersion := fl.Bool("version", false, "显示版本号")
 	_ = fl.Parse(args)
 	if *showVersion {
@@ -162,15 +160,6 @@ func serveMain(args []string) {
 		gate.OnPasswordChange = bot.SyncPassword
 	}
 
-	var ui fs.FS
-	if d := env("", "WEB_DIR"); d != "" {
-		ui = os.DirFS(d)
-	} else if emb, ok := web.Dist(); ok {
-		ui = emb
-	} else {
-		ui = os.DirFS("web/dist") // 开发时：没打包前端就读磁盘上的 web/dist
-	}
-
 	addr := env(*addrFlag, "ADDR")
 	port := *portFlag
 	if port == 0 {
@@ -181,7 +170,7 @@ func serveMain(args []string) {
 		bots.Close()
 		fatal("%v", err)
 	}
-	handler := bots.Handler(ui)
+	handler := bots.Handler()
 	if server {
 		handler = gate.Middleware(handler)
 	} else {
@@ -218,7 +207,7 @@ func serveMain(args []string) {
 		fmt.Printf("  设备互联： %s（%s），监听 %s\n", deviceCfg.Name, deviceCfg.ID, peerListener.Addr())
 	}
 
-	page := "http://" + browserHost(addr)
+	serviceURL := "http://" + displayHost(addr)
 	modeName := "local"
 	if server {
 		modeName = "server"
@@ -227,7 +216,7 @@ func serveMain(args []string) {
 		Version:   version,
 		Mode:      modeName,
 		Addr:      addr,
-		URL:       page,
+		URL:       serviceURL,
 		DataDir:   absPath(dataDir),
 		Workspace: absPath(workspace),
 		LogFile:   env(filepath.Join(filepath.Dir(absPath(dataDir)), "frog.log"), "FROGBOT_LOG_FILE"),
@@ -241,7 +230,7 @@ func serveMain(args []string) {
 	fmt.Println()
 	fmt.Print(renderFrogBanner([]string{
 		fmt.Sprintf("frog %s  已启动（%s）", version, map[bool]string{true: "服务器模式", false: "本机模式"}[server]),
-		fmt.Sprintf("管理页面：%s", page),
+		fmt.Sprintf("服务地址：%s", serviceURL),
 		fmt.Sprintf("数据目录：%s", absPath(dataDir)),
 		fmt.Sprintf("工作区：  %s", absPath(workspace)),
 	}, useANSIColor()))
@@ -258,22 +247,14 @@ func serveMain(args []string) {
 			fmt.Printf("  后台 agent 能在这台机器上执行命令（沙箱不可用：%s），请用专门的服务器。\n\n", sandboxStatus.Reason)
 		}
 	} else {
-		fmt.Printf("  远程连接： 已默认开启加密穿透（点页面右上角「手机连接」即可获取二维码与连接码）\n")
-		fmt.Printf("\n  只在本机管理界面免登录运行（外网设备仅凭扫码/连接码端到端加密接入）。按 Ctrl+C 退出。\n\n")
+		fmt.Printf("  远程连接： 已默认开启加密穿透（运行 frog pair 获取二维码与连接码）\n")
+		fmt.Printf("\n  只在本机免登录提供 API 服务（外网设备凭扫码/连接码端到端加密接入）。按 Ctrl+C 退出。\n\n")
 	}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			fatal("%v", err)
 		}
 	}()
-	if !server && !*noBrowser && env("", "FROGBOT_NO_BROWSER") == "" {
-		go func() {
-			time.Sleep(300 * time.Millisecond)
-			if err := openBrowser(page); err != nil && !errors.Is(err, errNoDisplay) {
-				log.Printf("没能自动打开浏览器（%v），请手动打开 %s", err, page)
-			}
-		}()
-	}
 	<-ctx.Done()
 	fmt.Println("\n正在退出…")
 	sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -448,7 +429,7 @@ func listen(addr string, port int, server bool) (net.Listener, string, error) {
 	return nil, "", fmt.Errorf("8080-8099 端口都被占用了，用 -addr 127.0.0.1:端口 指定一个: %v", last)
 }
 
-func browserHost(addr string) string {
+func displayHost(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return addr

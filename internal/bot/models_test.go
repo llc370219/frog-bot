@@ -60,7 +60,7 @@ func TestSettingsFlow(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		b.Handler("").ServeHTTP(w, req)
+		b.Handler().ServeHTTP(w, req)
 		return w
 	}
 
