@@ -6,10 +6,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 )
+
+// GitWorktreeEntry 描述一个 Git 仓库下的单个工作区（主仓库或某个 worktree 分支目录）。
+type GitWorktreeEntry struct {
+	Path         string `json:"path"`
+	Name         string `json:"name"`
+	Branch       string `json:"branch"`
+	IsMain       bool   `json:"is_main"`
+	ChangedFiles int    `json:"changed_files,omitempty"`
+	DiffSummary  string `json:"diff_summary,omitempty"`
+}
 
 type gitProjectMeta struct {
 	Branch       string
@@ -218,4 +229,106 @@ func inspectProjectGit(dir string) gitProjectMeta {
 		meta.DiffSummary = fmt.Sprintf("%d 个变更", meta.ChangedFiles)
 	}
 	return meta
+}
+
+// ListGitWorktrees 列出 dir 所属 Git 仓库下的所有工作区（主目录 + 全部 worktree 分区），并附带各分区未提交变更数。
+func ListGitWorktrees(dir string) []GitWorktreeEntry {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil
+	}
+	info := inspectGitWorktreeInfo(dir)
+	repoRoot := info.RepoRoot
+	if repoRoot == "" {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "list", "--porcelain")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+
+	var entries []GitWorktreeEntry
+	var curPath, curBranch, curHead string
+	flush := func() {
+		if curPath == "" {
+			return
+		}
+		clean := realOrClean(curPath)
+		if st, serr := os.Stat(clean); serr != nil || !st.IsDir() {
+			curPath, curBranch, curHead = "", "", ""
+			return
+		}
+		branch := strings.TrimSpace(curBranch)
+		if branch == "" && curHead != "" {
+			if len(curHead) > 7 {
+				branch = curHead[:7]
+			} else {
+				branch = curHead
+			}
+		}
+		if branch == "" {
+			branch = filepath.Base(clean)
+		}
+		isMain := pathMatchKey(clean) == pathMatchKey(repoRoot)
+		entries = append(entries, GitWorktreeEntry{
+			Path:   clean,
+			Name:   filepath.Base(clean),
+			Branch: branch,
+			IsMain: isMain,
+		})
+		curPath, curBranch, curHead = "", "", ""
+	}
+
+	for _, raw := range strings.Split(string(out), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			flush()
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "worktree "):
+			if curPath != "" {
+				flush()
+			}
+			curPath = strings.TrimSpace(strings.TrimPrefix(line, "worktree "))
+		case strings.HasPrefix(line, "HEAD "):
+			curHead = strings.TrimSpace(strings.TrimPrefix(line, "HEAD "))
+		case strings.HasPrefix(line, "branch "):
+			ref := strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+			curBranch = strings.TrimPrefix(ref, "refs/heads/")
+		}
+	}
+	flush()
+
+	if len(entries) == 0 {
+		return nil
+	}
+
+	// 并发补充每个 worktree 的未提交变更数
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for i := range entries {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			m := inspectProjectGit(entries[idx].Path)
+			entries[idx].ChangedFiles = m.ChangedFiles
+			entries[idx].DiffSummary = m.DiffSummary
+		}(i)
+	}
+	wg.Wait()
+
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].IsMain != entries[j].IsMain {
+			return entries[i].IsMain
+		}
+		return strings.ToLower(entries[i].Branch) < strings.ToLower(entries[j].Branch)
+	})
+	return entries
 }

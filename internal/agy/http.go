@@ -83,12 +83,30 @@ func (h *Hub) Handler() http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/agy/projects/{id}/files", func(w http.ResponseWriter, r *http.Request) {
-		proj, ok := h.FindProject(r.PathValue("id"))
-		if !ok {
-			http.Error(w, "项目不存在", http.StatusNotFound)
+		root, err := h.ResolveWorkspaceDir(r.Context(), r.PathValue("id"), r.URL.Query().Get("root"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		}
-		serveProjectFile(w, r, proj.Path)
+		serveProjectFile(w, r, root)
+	})
+
+	mux.HandleFunc("GET /api/agy/files", func(w http.ResponseWriter, r *http.Request) {
+		root, err := h.ResolveWorkspaceDir(r.Context(), r.URL.Query().Get("project_id"), r.URL.Query().Get("root"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		serveProjectFile(w, r, root)
+	})
+
+	mux.HandleFunc("GET /api/agy/worktrees", func(w http.ResponseWriter, r *http.Request) {
+		list, err := h.ListWorktrees(r.Context(), r.URL.Query().Get("project_id"), r.URL.Query().Get("path"))
+		if err != nil {
+			writeJSON(w, []GitWorktreeEntry{}, nil)
+			return
+		}
+		writeJSON(w, list, nil)
 	})
 
 	mux.HandleFunc("POST /api/agy/projects/{id}/uploads", func(w http.ResponseWriter, r *http.Request) {

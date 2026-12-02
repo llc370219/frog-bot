@@ -188,8 +188,8 @@ func TestIOSBackendEndpoints(t *testing.T) {
 		t.Fatalf("expected non-zero usage updated_at")
 	}
 	for _, it := range usage.Items {
-		if it.UsedText == "未安装" || it.Detail == "未检测到本地 CLI" {
-			t.Fatalf("usage summary must not emit uninstalled placeholder items: %+v", it)
+		if it.UsedText == "未安装" || it.Detail == "未检测到本地 CLI" || it.UsedText == "已就绪" || it.Kind == "budget" {
+			t.Fatalf("usage summary must only emit official real quotas: %+v", it)
 		}
 	}
 }

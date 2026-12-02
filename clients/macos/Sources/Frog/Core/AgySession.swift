@@ -4,6 +4,16 @@ import SwiftUI
 
 // MARK: - Coding 工作台（直连官方 Coding CLI）数据模型
 
+struct AgyGitWorktree: Codable, Hashable, Identifiable {
+    var path: String
+    var name: String
+    var branch: String
+    var is_main: Bool
+    var changed_files: Int?
+    var diff_summary: String?
+    var id: String { path }
+}
+
 struct AgyModeOption: Codable, Hashable, Identifiable {
     var id: String
     var name: String
@@ -745,16 +755,35 @@ final class AgyStore {
         return summary
     }
 
-    func loadFiles(projectID: String, dir: String = "") async throws -> [AgyFileEntry] {
+    func loadFiles(projectID: String = "", rootPath: String = "", dir: String = "") async throws -> [AgyFileEntry] {
         var q: [URLQueryItem] = []
         if !dir.isEmpty { q.append(URLQueryItem(name: "dir", value: dir)) }
+        if !rootPath.isEmpty || projectID.isEmpty || projectID.hasPrefix("cwd:") {
+            if !projectID.isEmpty { q.append(URLQueryItem(name: "project_id", value: projectID)) }
+            if !rootPath.isEmpty { q.append(URLQueryItem(name: "root", value: rootPath)) }
+            return try await client.get("/api/agy/files", query: q)
+        }
         let enc = projectID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? projectID
         return try await client.get("/api/agy/projects/\(enc)/files", query: q)
     }
 
-    func readFile(projectID: String, path: String) async throws -> Data {
+    func readFile(projectID: String = "", rootPath: String = "", path: String) async throws -> Data {
+        var q = [URLQueryItem(name: "path", value: path)]
+        if !rootPath.isEmpty || projectID.isEmpty || projectID.hasPrefix("cwd:") {
+            if !projectID.isEmpty { q.append(URLQueryItem(name: "project_id", value: projectID)) }
+            if !rootPath.isEmpty { q.append(URLQueryItem(name: "root", value: rootPath)) }
+            return try await client.data("/api/agy/files", query: q)
+        }
         let enc = projectID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? projectID
-        return try await client.data("/api/agy/projects/\(enc)/files", query: [URLQueryItem(name: "path", value: path)])
+        return try await client.data("/api/agy/projects/\(enc)/files", query: q)
+    }
+
+    func loadWorktrees(projectID: String = "", path: String = "") async -> [AgyGitWorktree] {
+        var q: [URLQueryItem] = []
+        if !projectID.isEmpty { q.append(URLQueryItem(name: "project_id", value: projectID)) }
+        if !path.isEmpty { q.append(URLQueryItem(name: "path", value: path)) }
+        guard !q.isEmpty else { return [] }
+        return (try? await client.get("/api/agy/worktrees", query: q)) ?? []
     }
 
     func deleteSession(_ id: String) async throws {

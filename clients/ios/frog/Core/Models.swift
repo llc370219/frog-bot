@@ -633,7 +633,12 @@ struct UsageSummaryItem: Codable, Hashable, Identifiable {
     }
 
     var isPlaceholderUnavailable: Bool {
-        used_text.contains("未安装") || detail.contains("未检测到")
+        used_text.contains("未安装")
+            || detail.contains("未检测到")
+            || used_text == "已就绪"
+            || detail.contains("5h 调用")
+            || kind == "budget"
+            || kind == "channel"
     }
 
     /// 供状态栏式圆环展示的窗口列表：优先使用后端返回的多窗口（如 5h + 周），旧后端回退为单圆环。

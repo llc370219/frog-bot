@@ -511,6 +511,80 @@ func (h *Hub) FindProject(id string) (Project, bool) {
 	return Project{}, false
 }
 
+// ResolveWorkspaceDir 解析并校验可供文件树/Git 分区浏览的工作区根目录。
+// 允许访问：① 已登记项目或其 Git worktree；② 任意已知/发现的 Coding 会话的 cwd、主仓库或其 Git worktree。
+func (h *Hub) ResolveWorkspaceDir(ctx context.Context, projectID, rawRoot string) (string, error) {
+	projectID = strings.TrimSpace(projectID)
+	rawRoot = strings.TrimSpace(rawRoot)
+
+	if rawRoot == "" && strings.HasPrefix(projectID, "cwd:") {
+		rawRoot = strings.TrimSpace(strings.TrimPrefix(projectID, "cwd:"))
+		projectID = ""
+	}
+	if rawRoot == "" {
+		if projectID == "" {
+			return "", errors.New("未指定项目或工作目录")
+		}
+		proj, ok := h.FindProject(projectID)
+		if !ok {
+			return "", errors.New("项目不存在")
+		}
+		return proj.Path, nil
+	}
+
+	target := realOrClean(rawRoot)
+	st, err := os.Stat(target)
+	if err != nil || !st.IsDir() {
+		return "", errors.New("工作目录不存在")
+	}
+	targetKey := pathMatchKey(target)
+	targetRepoKey := pathMatchKey(inspectGitWorktreeInfo(target).RepoRoot)
+
+	// 1. 校验是否匹配已登记项目或其 Git 仓库 worktree
+	h.mu.Lock()
+	projs := slices.Clone(h.projects)
+	h.mu.Unlock()
+	for _, p := range projs {
+		if pathMatchKey(p.Path) == targetKey {
+			return target, nil
+		}
+		if targetRepoKey != "" {
+			pRepoKey := pathMatchKey(inspectGitWorktreeInfo(p.Path).RepoRoot)
+			if pRepoKey != "" && pRepoKey == targetRepoKey {
+				return target, nil
+			}
+		}
+	}
+
+	// 2. 校验是否匹配任意已知或宿主机发现的 Coding 会话目录或其 Git 仓库 worktree
+	sessions, _ := h.ListSessions(ctx, "all")
+	for _, s := range sessions {
+		if pathMatchKey(s.Cwd) == targetKey ||
+			(s.GitWorktree != "" && pathMatchKey(s.GitWorktree) == targetKey) ||
+			(s.GitRepoRoot != "" && pathMatchKey(s.GitRepoRoot) == targetKey) {
+			return target, nil
+		}
+		if targetRepoKey != "" && s.GitRepoRoot != "" && pathMatchKey(s.GitRepoRoot) == targetRepoKey {
+			return target, nil
+		}
+	}
+
+	return "", errors.New("目录未关联任何项目或会话")
+}
+
+// ListWorktrees 返回项目或工作目录所属 Git 仓库的全部 worktree 分区（非 Git 仓库返回空数组）。
+func (h *Hub) ListWorktrees(ctx context.Context, projectID, rawRoot string) ([]GitWorktreeEntry, error) {
+	dir, err := h.ResolveWorkspaceDir(ctx, projectID, rawRoot)
+	if err != nil {
+		return nil, err
+	}
+	list := ListGitWorktrees(dir)
+	if list == nil {
+		return []GitWorktreeEntry{}, nil
+	}
+	return list, nil
+}
+
 func (h *Hub) CreateProject(name, customPath string) (Project, error) {
 	name = strings.TrimSpace(name)
 	customPath = strings.TrimSpace(customPath)
@@ -1584,6 +1658,16 @@ func (h *Hub) summaryFromRuntimeLocked(rt *sessionRuntime) SessionSummary {
 // CreateSession 在指定项目目录下使用本机指定的 Agent CLI 创建新会话。
 func (h *Hub) CreateSession(ctx context.Context, projectID, agentID, mode, model string) (Snapshot, error) {
 	proj, ok := h.FindProject(projectID)
+	if !ok && strings.HasPrefix(strings.TrimSpace(projectID), "cwd:") {
+		if dir, err := h.ResolveWorkspaceDir(ctx, projectID, ""); err == nil && dir != "" {
+			proj = Project{
+				ID:   strings.TrimSpace(projectID),
+				Name: filepath.Base(dir),
+				Path: dir,
+			}
+			ok = true
+		}
+	}
 	if !ok {
 		projects := h.ListProjects()
 		if len(projects) == 0 {

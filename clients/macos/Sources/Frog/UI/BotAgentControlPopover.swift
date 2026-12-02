@@ -719,13 +719,6 @@ struct BotControlAgentSection: View {
 
                                 Spacer(minLength: 4)
 
-                                if binding.enabled {
-                                    agentPermissionControl(
-                                        agent: agent,
-                                        current: binding.permission ?? agent.default_mode ?? agent.modes?.first?.id ?? "auto"
-                                    )
-                                }
-
                                 MonochromeSwitch(
                                     isOn: Binding(
                                         get: { binding.enabled },
@@ -741,45 +734,52 @@ struct BotControlAgentSection: View {
                                     modelID: binding.model ?? "",
                                     effortRaw: binding.effort ?? ""
                                 )
-                                Button {
-                                    activeModelPickerAgentID = agent.id
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "cpu")
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(Theme.fg3)
-                                        MacModelSummaryPill(modelName: summary.modelName, effort: summary.effort)
-                                        Spacer(minLength: 4)
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 8.5, weight: .semibold))
-                                            .foregroundStyle(Theme.fg4)
+                                HStack(spacing: 6) {
+                                    agentPermissionControl(
+                                        agent: agent,
+                                        current: binding.permission ?? agent.default_mode ?? agent.modes?.first?.id ?? "auto"
+                                    )
+
+                                    Button {
+                                        activeModelPickerAgentID = agent.id
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "cpu")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(Theme.fg3)
+                                            MacModelSummaryPill(modelName: summary.modelName, effort: summary.effort)
+                                            Spacer(minLength: 4)
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                                .foregroundStyle(Theme.fg4)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4.5)
+                                        .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4.5)
-                                    .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
+                                    .popover(
+                                        isPresented: Binding(
+                                            get: { activeModelPickerAgentID == agent.id },
+                                            set: { open in if !open && activeModelPickerAgentID == agent.id { activeModelPickerAgentID = nil } }
+                                        ),
+                                        arrowEdge: .trailing
+                                    ) {
+                                        MacCodingModelPickerPopover(
+                                            agentID: agent.id,
+                                            agentName: agent.name,
+                                            models: agent.models ?? [],
+                                            currentModelID: binding.model ?? "",
+                                            currentEffort: CodingEffortLevel.from(binding.effort ?? ""),
+                                            allowDefault: true
+                                        ) { modelID, effort in
+                                            setAgentModelAndEffort(agent, model: modelID ?? "", effort: effort?.rawValue ?? "")
+                                        }
+                                    }
                                 }
-                                .buttonStyle(.plain)
                                 .padding(.leading, 30)
-                                .popover(
-                                    isPresented: Binding(
-                                        get: { activeModelPickerAgentID == agent.id },
-                                        set: { open in if !open && activeModelPickerAgentID == agent.id { activeModelPickerAgentID = nil } }
-                                    ),
-                                    arrowEdge: .trailing
-                                ) {
-                                    MacCodingModelPickerPopover(
-                                        agentID: agent.id,
-                                        agentName: agent.name,
-                                        models: agent.models ?? [],
-                                        currentModelID: binding.model ?? "",
-                                        currentEffort: CodingEffortLevel.from(binding.effort ?? ""),
-                                        allowDefault: true
-                                    ) { modelID, effort in
-                                        setAgentModelAndEffort(agent, model: modelID ?? "", effort: effort?.rawValue ?? "")
-                                    }
-                                }
                             }
                         }
                         .padding(.horizontal, 10)
@@ -883,11 +883,11 @@ struct BotControlAgentSection: View {
                         .font(.system(size: 7.5, weight: .bold))
                         .foregroundStyle(Theme.fg4)
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(Theme.canvas.opacity(0.85), in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.line2, lineWidth: 0.5))
-                .contentShape(Capsule())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -897,9 +897,10 @@ struct BotControlAgentSection: View {
             Text(Self.shortPermissionLabel(current))
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(Theme.fg3)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3.5)
-                .background(Theme.s3, in: Capsule())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .background(Theme.s3, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .fixedSize()
         }
     }
 

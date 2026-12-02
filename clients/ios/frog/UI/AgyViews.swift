@@ -1226,8 +1226,27 @@ struct AgyChatView: View {
     private var workspace: HostWorkspaceStore { model.workspace(for: server) }
 
     private var currentProject: AgyProject? {
-        workspace.agy.projects.first(where: { $0.id == chat.projectID })
-            ?? workspace.agy.projects.first(where: { !$0.path.isEmpty && $0.path == chat.cwd })
+        if !chat.projectID.isEmpty,
+           let byID = workspace.agy.projects.first(where: { $0.id == chat.projectID }) {
+            return byID
+        }
+        let normCwd = Self.normalizedPath(chat.cwd)
+        let normRepo = Self.normalizedPath(chat.gitRepoRoot)
+        if let exact = workspace.agy.projects.first(where: {
+            let pp = Self.normalizedPath($0.path)
+            let pr = Self.normalizedPath($0.git_repo_root ?? "")
+            return (!normCwd.isEmpty && pp == normCwd)
+                || (!normRepo.isEmpty && (pr == normRepo || pp == normRepo))
+        }) {
+            return exact
+        }
+        return nil
+    }
+
+    private static func normalizedPath(_ p: String) -> String {
+        var s = p.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.count > 1 && s.hasSuffix("/") { s.removeLast() }
+        return s
     }
 
     private var currentAgentCLI: AgyAgentCLI? {
@@ -1294,6 +1313,9 @@ struct AgyChatView: View {
                 workspace: workspace,
                 project: currentProject,
                 fallbackProjectID: chat.projectID,
+                fallbackCwd: chat.cwd,
+                fallbackRepoRoot: chat.gitRepoRoot,
+                fallbackBranch: chat.gitBranch,
                 currentSessionID: chat.sessionID,
                 isPresented: $drawerOpen,
                 onSelectFile: { filePath in
@@ -2040,6 +2062,7 @@ struct AgyChatView: View {
 struct LiveProjectTreeView: View {
     let workspace: HostWorkspaceStore
     let projectID: String
+    var rootPath: String = ""
     var onSelectFile: (AgyFileEntry) -> Void
 
     @State private var cache: [String: [AgyFileEntry]] = [:]
@@ -2047,9 +2070,16 @@ struct LiveProjectTreeView: View {
     @State private var loadingDirs: Set<String> = []
     @State private var loadError: String?
 
+    private var taskKey: String { "\(projectID)|\(rootPath)" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let loadError, cache[""] == nil {
+            if projectID.isEmpty && rootPath.isEmpty {
+                Text("暂未绑定工作目录")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.fg3)
+                    .padding(8)
+            } else if let loadError, cache[""] == nil {
                 Text(loadError)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Theme.danger)
@@ -2071,11 +2101,11 @@ struct LiveProjectTreeView: View {
                 }
             }
         }
-        .task(id: projectID) {
+        .task(id: taskKey) {
             expandedDirs = []
             loadError = nil
             // Local-First：优先立即渲染本地缓存的项目树，再后台静默拉取最新目录与 Git 状态
-            if let cachedRoot = workspace.cachedFiles(projectID: projectID, dir: "") {
+            if let cachedRoot = workspace.cachedFiles(projectID: projectID, rootPath: rootPath, dir: "") {
                 cache = ["": cachedRoot]
             } else {
                 cache = [:]
@@ -2085,14 +2115,14 @@ struct LiveProjectTreeView: View {
     }
 
     private func loadDirectory(_ dir: String) async {
-        guard !projectID.isEmpty else { return }
-        if cache[dir] == nil, let cached = workspace.cachedFiles(projectID: projectID, dir: dir) {
+        guard !projectID.isEmpty || !rootPath.isEmpty else { return }
+        if cache[dir] == nil, let cached = workspace.cachedFiles(projectID: projectID, rootPath: rootPath, dir: dir) {
             cache[dir] = cached
         }
         loadingDirs.insert(dir)
         defer { loadingDirs.remove(dir) }
         do {
-            let list = try await workspace.loadAndCacheFiles(projectID: projectID, dir: dir)
+            let list = try await workspace.loadAndCacheFiles(projectID: projectID, rootPath: rootPath, dir: dir)
             cache[dir] = list
             loadError = nil
         } catch where error.isCancellation {
@@ -2117,7 +2147,7 @@ struct LiveProjectTreeView: View {
                             else { expandedDirs.insert(relPath) }
                         }
                         if !isOpen {
-                            if cache[relPath] == nil, let cached = workspace.cachedFiles(projectID: projectID, dir: relPath) {
+                            if cache[relPath] == nil, let cached = workspace.cachedFiles(projectID: projectID, rootPath: rootPath, dir: relPath) {
                                 cache[relPath] = cached
                             }
                             Task { await loadDirectory(relPath) }
@@ -2178,33 +2208,115 @@ struct LiveProjectTreeView: View {
     }
 }
 
-// MARK: - Coding 右侧边栏（真实项目树 + 同项目其他 Agent 与历史对话）
+// MARK: - Coding 右侧边栏（项目树 + 当前项目 Git 分区 + 同项目历史对话按 Git 分区切换）
 
 struct CodingSidebarDrawer: View {
     let workspace: HostWorkspaceStore
     let project: AgyProject?
     let fallbackProjectID: String
+    var fallbackCwd: String = ""
+    var fallbackRepoRoot: String = ""
+    var fallbackBranch: String = ""
     let currentSessionID: String
     @Binding var isPresented: Bool
     var onSelectFile: (String) -> Void
     var onSelectSession: (AgySessionSummary) -> Void
     var onCreateSession: (String?) -> Void
 
+    private struct DrawerBranchGroup: Identifiable {
+        let id: String
+        let branchName: String
+        let worktreePath: String
+        let isMain: Bool
+        let sessions: [AgySessionSummary]
+    }
+
     @State private var dragOffset: CGFloat = 0
+    @State private var worktrees: [AgyGitWorktree] = []
+    @State private var selectedWorktreePath: String = ""
+    @State private var groupHistoryByBranch = false
+    @State private var collapsedBranches: Set<String> = []
+
+    private var currentSessionSummary: AgySessionSummary? {
+        workspace.agy.sessions.first(where: { $0.id == currentSessionID })
+    }
+
+    private func normalizedPath(_ p: String) -> String {
+        var s = p.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.count > 1 && s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
 
     private var targetProjectID: String { project?.id ?? fallbackProjectID }
 
-    private var projectAgentGroups: [(agentID: String, items: [AgySessionSummary])] {
-        let curSess = workspace.agy.sessions.first(where: { $0.id == currentSessionID })
-        let targetRepo = (project?.git_repo_root ?? curSess?.git_repo_root ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let sameProj = workspace.agy.sessions.filter { s in
-            if !targetRepo.isEmpty, let sr = s.git_repo_root, !sr.isEmpty, sr == targetRepo {
+    private var effectiveCwd: String {
+        for cand in [fallbackCwd, currentSessionSummary?.git_worktree ?? "", currentSessionSummary?.cwd ?? "", project?.path ?? ""] {
+            let n = normalizedPath(cand)
+            if !n.isEmpty { return n }
+        }
+        return ""
+    }
+
+    private var effectiveRepoRoot: String {
+        for cand in [project?.git_repo_root ?? "", fallbackRepoRoot, currentSessionSummary?.git_repo_root ?? ""] {
+            let n = normalizedPath(cand)
+            if !n.isEmpty { return n }
+        }
+        return ""
+    }
+
+    private var activeTreeRoot: String {
+        let picked = normalizedPath(selectedWorktreePath)
+        if !picked.isEmpty { return picked }
+        if !effectiveCwd.isEmpty { return effectiveCwd }
+        return normalizedPath(project?.path ?? "")
+    }
+
+    private var displayProjectName: String {
+        if let name = project?.name, !name.isEmpty { return name }
+        if !effectiveRepoRoot.isEmpty { return Fmt.base(effectiveRepoRoot) }
+        if !effectiveCwd.isEmpty { return Fmt.base(effectiveCwd) }
+        return "项目工作区"
+    }
+
+    private var displayBranch: String? {
+        if let wt = worktrees.first(where: { normalizedPath($0.path) == activeTreeRoot }), !wt.branch.isEmpty {
+            return wt.branch
+        }
+        for cand in [fallbackBranch, currentSessionSummary?.git_branch ?? "", project?.branch ?? ""] {
+            let b = cand.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !b.isEmpty { return b }
+        }
+        return nil
+    }
+
+    private var sameProjectSessions: [AgySessionSummary] {
+        let targetRepo = effectiveRepoRoot
+        let targetCwd = effectiveCwd
+        let normProjPath = normalizedPath(project?.path ?? "")
+        return workspace.agy.sessions.filter { s in
+            let sRepo = normalizedPath(s.git_repo_root ?? "")
+            let sCwd = normalizedPath(s.cwd)
+            if !targetRepo.isEmpty && !sRepo.isEmpty && sRepo == targetRepo {
                 return true
             }
-            return !targetProjectID.isEmpty && s.project_id == targetProjectID
+            if !targetProjectID.isEmpty && s.project_id == targetProjectID {
+                return true
+            }
+            if !normProjPath.isEmpty && (sCwd == normProjPath || sRepo == normProjPath) {
+                return true
+            }
+            if !targetCwd.isEmpty && sCwd == targetCwd {
+                return true
+            }
+            return false
         }
+        .sorted { $0.updated_at > $1.updated_at }
+    }
+
+    private var projectAgentGroups: [(agentID: String, items: [AgySessionSummary])] {
         var bucket: [String: [AgySessionSummary]] = [:]
-        for s in sameProj {
+        for s in sameProjectSessions {
             let aid = (s.agent ?? "agy").lowercased()
             bucket[aid.isEmpty ? "agy" : aid, default: []].append(s)
         }
@@ -2218,6 +2330,52 @@ struct CodingSidebarDrawer: View {
             res.append((id, items))
         }
         return res
+    }
+
+    private var projectBranchGroups: [DrawerBranchGroup] {
+        let repoKey = effectiveRepoRoot
+        var buckets: [String: (branch: String, wtPath: String, isMain: Bool, items: [AgySessionSummary])] = [:]
+        var order: [String] = []
+
+        for s in sameProjectSessions {
+            let wtPath = normalizedPath((s.git_worktree?.isEmpty == false ? s.git_worktree! : s.cwd))
+            let branch = (s.git_branch ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let key: String
+            let label: String
+            if !wtPath.isEmpty {
+                key = wtPath
+                label = branch.isEmpty ? Fmt.base(wtPath) : branch
+            } else if !branch.isEmpty {
+                key = "branch:\(branch)"
+                label = branch
+            } else {
+                key = "__default__"
+                label = "默认"
+            }
+            let isMain = (!repoKey.isEmpty && wtPath == repoKey) || branch == "main" || branch == "master"
+            if buckets[key] == nil {
+                order.append(key)
+                buckets[key] = (branch: label, wtPath: wtPath, isMain: isMain, items: [])
+            }
+            buckets[key]?.items.append(s)
+        }
+
+        let built = order.compactMap { key -> DrawerBranchGroup? in
+            guard let b = buckets[key], !b.items.isEmpty else { return nil }
+            let sorted = b.items.sorted { $0.updated_at > $1.updated_at }
+            return DrawerBranchGroup(id: key, branchName: b.branch, worktreePath: b.wtPath, isMain: b.isMain, sessions: sorted)
+        }
+        return built.sorted { a, b in
+            if a.isMain != b.isMain { return a.isMain }
+            let ta = a.sessions.first?.updated_at ?? ""
+            let tb = b.sessions.first?.updated_at ?? ""
+            if ta != tb { return ta > tb }
+            return a.branchName.localizedStandardCompare(b.branchName) == .orderedAscending
+        }
+    }
+
+    private var hasGitBranches: Bool {
+        projectBranchGroups.count > 1 || projectBranchGroups.contains(where: { !$0.isMain && !$0.branchName.isEmpty })
     }
 
     var body: some View {
@@ -2237,8 +2395,11 @@ struct CodingSidebarDrawer: View {
                     drawerHeader
 
                     ScrollView(showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 22) {
+                        VStack(alignment: .leading, spacing: 20) {
                             projectTreeSection
+                            if !worktrees.isEmpty {
+                                gitWorktreesSection
+                            }
                             sameProjectAgentsSection
                         }
                         .padding(.horizontal, 16)
@@ -2276,8 +2437,22 @@ struct CodingSidebarDrawer: View {
         .onChange(of: isPresented) { _, open in
             if open {
                 dragOffset = 0
-                Task { await workspace.agy.refreshSessions() }
+                if selectedWorktreePath.isEmpty {
+                    selectedWorktreePath = effectiveCwd
+                }
+                Task {
+                    async let sessTask: Void = workspace.agy.refreshSessions()
+                    async let wtTask = workspace.agy.loadWorktrees(
+                        projectID: targetProjectID,
+                        path: activeTreeRoot.isEmpty ? effectiveRepoRoot : activeTreeRoot
+                    )
+                    let (_, fetched) = await (sessTask, wtTask)
+                    worktrees = fetched
+                }
             }
+        }
+        .onChange(of: currentSessionID) { _, _ in
+            selectedWorktreePath = effectiveCwd
         }
     }
 
@@ -2299,21 +2474,26 @@ struct CodingSidebarDrawer: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(project?.name ?? "项目工作区")
+                    Text(displayProjectName)
                         .font(.system(size: 16.5, weight: .semibold))
                         .foregroundStyle(Theme.fg)
                         .lineLimit(1)
-                    if let branch = project?.branch, !branch.isEmpty {
-                        Text(branch)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Theme.fg3)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(Theme.s2, in: Capsule())
+                    if let branch = displayBranch, !branch.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 9.5, weight: .medium))
+                            Text(branch)
+                                .font(.system(size: 11, design: .monospaced))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(Theme.fg3)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Theme.s2, in: Capsule())
                     }
                 }
-                if let path = project?.path {
-                    Text(path)
+                if !activeTreeRoot.isEmpty {
+                    Text(activeTreeRoot)
                         .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(Theme.fg4)
                         .lineLimit(1)
@@ -2342,12 +2522,25 @@ struct CodingSidebarDrawer: View {
 
     private var projectTreeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("项目树")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.fg3)
-                .padding(.horizontal, 4)
+            HStack {
+                Text("项目树")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.fg3)
+                Spacer()
+                if let activeWT = worktrees.first(where: { normalizedPath($0.path) == activeTreeRoot }) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 9.5))
+                        Text(activeWT.branch)
+                            .font(.system(size: 11, design: .monospaced))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.fg4)
+                }
+            }
+            .padding(.horizontal, 4)
 
-            LiveProjectTreeView(workspace: workspace, projectID: targetProjectID) { entry in
+            LiveProjectTreeView(workspace: workspace, projectID: targetProjectID, rootPath: activeTreeRoot) { entry in
                 onSelectFile(entry.path ?? entry.name)
             }
             .padding(.vertical, 8)
@@ -2357,12 +2550,113 @@ struct CodingSidebarDrawer: View {
         }
     }
 
-    private var sameProjectAgentsSection: some View {
+    private var gitWorktreesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("同项目 Agent 与对话")
+                Text("Git 分区")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.fg3)
+                Spacer()
+                Text("\(worktrees.count)")
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(Theme.fg4)
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(worktrees.enumerated()), id: \.element.id) { idx, wt in
+                    let isSelected = normalizedPath(wt.path) == activeTreeRoot
+                    Button {
+                        Haptics.tap()
+                        withAnimation(.snappy(duration: 0.18)) {
+                            selectedWorktreePath = normalizedPath(wt.path)
+                        }
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(isSelected ? Theme.fg : Theme.fg3)
+                                .frame(width: 20)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(wt.branch)
+                                        .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular, design: .monospaced))
+                                        .foregroundStyle(isSelected ? Theme.fg : Theme.fg2)
+                                        .lineLimit(1)
+                                    if wt.is_main {
+                                        Text("主分支")
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(Theme.fg3)
+                                            .padding(.horizontal, 5.5)
+                                            .padding(.vertical, 1)
+                                            .background(Theme.s3, in: Capsule())
+                                    }
+                                }
+                                Text(wt.path)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(Theme.fg4)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if let changed = wt.changed_files, changed > 0 {
+                                Text("\(changed)")
+                                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(Theme.fg3)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Theme.s3, in: Capsule())
+                            }
+
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(Theme.fg)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if idx < worktrees.count - 1 {
+                        Divider().overlay(Theme.line).padding(.leading, 41)
+                    }
+                }
+            }
+            .background(Theme.s2, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+        }
+    }
+
+    private var sameProjectAgentsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("同项目历史对话")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.fg3)
+                if hasGitBranches {
+                    Button {
+                        Haptics.tap()
+                        withAnimation(.snappy(duration: 0.2)) {
+                            groupHistoryByBranch.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(groupHistoryByBranch ? Theme.onAccent : Theme.fg3)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background(groupHistoryByBranch ? Theme.accent : Theme.s2, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("按 Git 分区展开对话")
+                }
                 Spacer()
                 Button { onCreateSession(nil) } label: {
                     Image(systemName: "plus")
@@ -2375,13 +2669,60 @@ struct CodingSidebarDrawer: View {
             }
             .padding(.horizontal, 4)
 
-            if projectAgentGroups.isEmpty {
+            if sameProjectSessions.isEmpty {
                 Text("该项目暂无其他对话")
                     .font(.system(size: 13.5))
                     .foregroundStyle(Theme.fg3)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.s2, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            } else if groupHistoryByBranch && hasGitBranches {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(projectBranchGroups) { bg in
+                        let isOpen = !collapsedBranches.contains(bg.id)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Button {
+                                Haptics.tap()
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    if isOpen { collapsedBranches.insert(bg.id) }
+                                    else { collapsedBranches.remove(bg.id) }
+                                }
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(Theme.fg4)
+                                        .rotationEffect(.degrees(isOpen ? 0 : -90))
+                                        .frame(width: 12)
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(Theme.fg2)
+                                    Text(bg.branchName)
+                                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(Theme.fg)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text("\(bg.sessions.count)")
+                                        .font(.system(size: 11.5).monospacedDigit())
+                                        .foregroundStyle(Theme.fg4)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9.5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if isOpen {
+                                ForEach(bg.sessions) { sess in
+                                    drawerSessionRow(sess, showAgentIcon: true, showBranchBadge: false)
+                                }
+                                .padding(.bottom, 6)
+                            }
+                        }
+                        .background(Theme.s2, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+                    }
+                }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(projectAgentGroups, id: \.agentID) { group in
@@ -2405,34 +2746,7 @@ struct CodingSidebarDrawer: View {
                             .padding(.bottom, 2)
 
                             ForEach(group.items) { sess in
-                                let isCurrent = sess.id == currentSessionID
-                                Button { onSelectSession(sess) } label: {
-                                    HStack(spacing: 8) {
-                                        Circle()
-                                            .fill(isCurrent ? Theme.fg : Theme.fg4.opacity(0.4))
-                                            .frame(width: 6, height: 6)
-
-                                        Text(sess.title.isEmpty ? "新对话" : sess.title)
-                                            .font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
-                                            .foregroundStyle(isCurrent ? Theme.fg : Theme.fg2)
-                                            .lineLimit(1)
-
-                                        Spacer(minLength: 4)
-
-                                        Text(Fmt.chatListTime(Stamp.ms(sess.updated_at)))
-                                            .font(.system(size: 11.5).monospacedDigit())
-                                            .foregroundStyle(Theme.fg4)
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8.5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .fill(isCurrent ? Theme.s3 : Color.clear)
-                                            .padding(.horizontal, 6)
-                                    )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
+                                drawerSessionRow(sess, showAgentIcon: false, showBranchBadge: hasGitBranches)
                             }
                             .padding(.bottom, 6)
                         }
@@ -2442,6 +2756,56 @@ struct CodingSidebarDrawer: View {
                 }
             }
         }
+    }
+
+    private func drawerSessionRow(_ sess: AgySessionSummary, showAgentIcon: Bool, showBranchBadge: Bool) -> some View {
+        let isCurrent = sess.id == currentSessionID
+        let aid = (sess.agent ?? "agy").lowercased()
+        let branch = (sess.git_branch ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return Button { onSelectSession(sess) } label: {
+            HStack(spacing: 8) {
+                if showAgentIcon {
+                    AgentIcon(id: aid.isEmpty ? "agy" : aid, size: 17)
+                } else {
+                    Circle()
+                        .fill(isCurrent ? Theme.fg : Theme.fg4.opacity(0.4))
+                        .frame(width: 6, height: 6)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sess.title.isEmpty ? "新对话" : sess.title)
+                        .font(.system(size: 14, weight: isCurrent ? .semibold : .regular))
+                        .foregroundStyle(isCurrent ? Theme.fg : Theme.fg2)
+                        .lineLimit(1)
+                    if showBranchBadge && !branch.isEmpty {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 9))
+                            Text(branch)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(Theme.fg4)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Text(Fmt.chatListTime(Stamp.ms(sess.updated_at)))
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(Theme.fg4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8.5)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isCurrent ? Theme.s3 : Color.clear)
+                    .padding(.horizontal, 6)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

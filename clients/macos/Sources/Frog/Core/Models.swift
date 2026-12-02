@@ -613,7 +613,12 @@ struct UsageSummaryItem: Codable, Hashable, Identifiable {
     }
 
     var isPlaceholderUnavailable: Bool {
-        used_text.contains("未安装") || detail.contains("未检测到")
+        used_text.contains("未安装")
+            || detail.contains("未检测到")
+            || used_text == "已就绪"
+            || detail.contains("5h 调用")
+            || kind == "budget"
+            || kind == "channel"
     }
 
     var displayWindows: [UsageQuotaWindow] {

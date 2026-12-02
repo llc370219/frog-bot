@@ -73,13 +73,18 @@ final class HostWorkspaceStore {
 
     // MARK: - 缓存项目目录树
 
-    func cachedFiles(projectID: String, dir: String) -> [AgyFileEntry]? {
-        fileTrees["\(projectID)|\(dir)"]
+    private func fileTreeCacheKey(projectID: String, rootPath: String, dir: String) -> String {
+        let scope = rootPath.isEmpty ? projectID : "root:\(rootPath)"
+        return "\(scope)|\(dir)"
     }
 
-    func loadAndCacheFiles(projectID: String, dir: String) async throws -> [AgyFileEntry] {
-        let fresh = try await agy.loadFiles(projectID: projectID, dir: dir)
-        let key = "\(projectID)|\(dir)"
+    func cachedFiles(projectID: String, rootPath: String = "", dir: String) -> [AgyFileEntry]? {
+        fileTrees[fileTreeCacheKey(projectID: projectID, rootPath: rootPath, dir: dir)]
+    }
+
+    func loadAndCacheFiles(projectID: String, rootPath: String = "", dir: String) async throws -> [AgyFileEntry] {
+        let fresh = try await agy.loadFiles(projectID: projectID, rootPath: rootPath, dir: dir)
+        let key = fileTreeCacheKey(projectID: projectID, rootPath: rootPath, dir: dir)
         if fileTrees[key] != fresh {
             fileTrees[key] = fresh
             persistSnapshot()

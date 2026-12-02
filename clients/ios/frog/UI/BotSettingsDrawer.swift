@@ -934,7 +934,7 @@ struct BotSettingsDrawer: View {
                     ForEach(visible) { agent in
                         let binding = bindingForAgent(agent)
 
-                        VStack(alignment: .leading, spacing: 7) {
+                        VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 10) {
                                 AgentIcon(id: agent.id, size: 24)
 
@@ -944,10 +944,6 @@ struct BotSettingsDrawer: View {
                                     .lineLimit(1)
 
                                 Spacer(minLength: 4)
-
-                                if binding.enabled {
-                                    agentPermissionControl(agent: agent, current: binding.permission ?? agent.default_mode ?? "auto")
-                                }
 
                                 MonochromeSwitch(
                                     isOn: Binding(
@@ -965,27 +961,31 @@ struct BotSettingsDrawer: View {
                                     effortRaw: binding.effort ?? ""
                                 )
 
-                                Button {
-                                    Haptics.tap()
-                                    modelPickerTarget = .agent(agent)
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "cpu")
-                                            .font(.system(size: 11, weight: .medium))
-                                            .foregroundStyle(Theme.fg3)
-                                        modelSummaryPill(modelName: summary.modelName, effort: summary.effort)
-                                        Spacer(minLength: 4)
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .foregroundStyle(Theme.fg4)
+                                HStack(spacing: 7) {
+                                    agentPermissionControl(agent: agent, current: binding.permission ?? agent.default_mode ?? "auto")
+
+                                    Button {
+                                        Haptics.tap()
+                                        modelPickerTarget = .agent(agent)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "cpu")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .foregroundStyle(Theme.fg3)
+                                            modelSummaryPill(modelName: summary.modelName, effort: summary.effort)
+                                            Spacer(minLength: 4)
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                                .foregroundStyle(Theme.fg4)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 6)
+                                        .background(Theme.homeCanvas.opacity(0.72), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 6)
-                                    .background(Theme.homeCanvas.opacity(0.72), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
-                                    .contentShape(Rectangle())
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                                 .padding(.leading, 34)
                             }
                         }
@@ -1064,27 +1064,29 @@ struct BotSettingsDrawer: View {
                     }
                 }
             } label: {
-                HStack(spacing: 3) {
+                HStack(spacing: 4) {
                     Text(shortPermissionLabel(current))
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.fg2)
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: 8.5, weight: .bold))
                         .foregroundStyle(Theme.fg4)
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(Theme.homeCanvas.opacity(0.7), in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.line2, lineWidth: 0.5))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Theme.homeCanvas.opacity(0.72), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
             }
+            .fixedSize()
         } else {
             Text(shortPermissionLabel(current))
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.fg3)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(Theme.s3, in: Capsule())
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Theme.s3, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .fixedSize()
         }
     }
 

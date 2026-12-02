@@ -556,13 +556,13 @@ final class FilePreview {
         }
     }
 
-    func openProjectFile(agy: AgyStore, projectID: String, path: String, name: String) {
+    func openProjectFile(agy: AgyStore, projectID: String, rootPath: String = "", path: String, name: String) {
         guard loading == nil else { return }
         loading = path
         Task {
             defer { loading = nil }
             do {
-                let data = try await agy.fileData(projectID: projectID, path: path)
+                let data = try await agy.fileData(projectID: projectID, rootPath: rootPath, path: path)
                 let file = try Self.writeTemp(data: data, name: name)
                 url = file
             } catch {

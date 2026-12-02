@@ -3,9 +3,6 @@ package bot
 import (
 	"context"
 	"fmt"
-	"math"
-	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -57,17 +54,6 @@ func cliFriendlyName(id string) string {
 		return "Pi"
 	default:
 		return id
-	}
-}
-
-func formatCompactTokens(n int64) string {
-	switch {
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1_000)
-	default:
-		return fmt.Sprintf("%d", n)
 	}
 }
 
@@ -178,116 +164,19 @@ func (bs *Bots) UsageSummary() UsageSummaryResponse {
 			}
 		}
 
-		if q, ok := quotaByCLI[id]; ok && q.Health != clipool.HealthUnavailable {
-			rem := math.Round(q.EstimatedRemainingPct)
-			if rem < 0 {
-				rem = 0
-			}
-			if rem > 100 {
-				rem = 100
-			}
-			usedText := fmt.Sprintf("剩余 %.0f%%", rem)
-			detail := fmt.Sprintf("5h 调用 %d 次 · 今日 %d 次", q.WindowCalls5h, q.DailyCalls)
-			if q.Health == clipool.HealthCooldown && !q.CooldownUntil.IsZero() {
-				usedText = "冷却中"
-				detail = "限流冷却至 " + q.CooldownUntil.Local().Format("15:04")
-			}
+		// 其他 CLI（Claude Code / Gemini CLI / Grok CLI / Pi 等）官方不提供非交互式额度查询接口：
+		// 不再用本地拍脑袋估算百分比误导用户，仅在运行中真实触发官方限流冷却时展示冷却提示。
+		if q, ok := quotaByCLI[id]; ok && q.Health == clipool.HealthCooldown && !q.CooldownUntil.IsZero() {
 			items = append(items, UsageSummaryItem{
 				ID:           "cli:" + id,
 				Name:         cliFriendlyName(id),
 				Kind:         "cli",
-				Detail:       detail,
-				UsedText:     usedText,
-				RemainingPct: rem,
-				Healthy:      q.Health == clipool.HealthHealthy,
-				Windows: []UsageQuotaWindow{
-					{ID: id + "-5h", Label: "5h", RemainingPct: rem},
-				},
-			})
-		} else {
-			items = append(items, UsageSummaryItem{
-				ID:           "cli:" + id,
-				Name:         cliFriendlyName(id),
-				Kind:         "cli",
-				Detail:       "本地 CLI 已就绪",
-				UsedText:     "已就绪",
-				RemainingPct: -1,
-				Healthy:      true,
+				Detail:       "限流冷却至 " + q.CooldownUntil.Local().Format("15:04"),
+				UsedText:     "冷却中",
+				RemainingPct: 0,
+				Healthy:      false,
 			})
 		}
-	}
-
-	// 2. 仅汇总已启用且配置完整的 API 渠道
-	hasReadyChannel := false
-	if bs.main != nil && bs.main.pool != nil {
-		for _, ch := range bs.main.pool.public() {
-			if !ch.Enabled || (ch.AuthRequired && !ch.HasAPIKey) {
-				continue
-			}
-			hasReadyChannel = true
-			name := strings.TrimSpace(ch.Name)
-			if name == "" {
-				name = ch.ID
-			}
-			hostLabel := ch.BaseURL
-			if u, err := url.Parse(ch.BaseURL); err == nil && u.Host != "" {
-				hostLabel = u.Host
-			}
-			status := "已配置"
-			if len(ch.Models) > 0 {
-				status = fmt.Sprintf("%d 个模型", len(ch.Models))
-			}
-			items = append(items, UsageSummaryItem{
-				ID:           "channel:" + ch.ID,
-				Name:         name,
-				Kind:         "channel",
-				Detail:       hostLabel,
-				UsedText:     status,
-				RemainingPct: -1,
-				Healthy:      true,
-			})
-		}
-	}
-
-	// 3. 仅在有真实 API 渠道或已产生 Token 消耗时展示今日 Token 预算
-	bs.mu.RLock()
-	profiles := slices.Clone(bs.profiles)
-	bots := make([]*Bot, len(profiles))
-	for i, p := range profiles {
-		bots[i] = bs.runtimes[p.ID]
-	}
-	bs.mu.RUnlock()
-
-	var totalUsed, totalLimit int64
-	var totalTurns int
-	anyPaused := false
-	for _, b := range bots {
-		if b == nil || b.v2 == nil || b.v2.Budget == nil {
-			continue
-		}
-		st := b.v2.Budget.Status()
-		totalUsed += st.TokensUsedToday
-		totalLimit += st.DailyTokenLimit
-		totalTurns += st.TurnsToday
-		if st.BackgroundPaused {
-			anyPaused = true
-		}
-	}
-	if totalLimit > 0 && (totalUsed > 0 || hasReadyChannel) {
-		remPct := math.Max(0, math.Min(100, (1.0-float64(totalUsed)/float64(totalLimit))*100.0))
-		rounded := math.Round(remPct)
-		items = append(items, UsageSummaryItem{
-			ID:           "budget:today",
-			Name:         "今日 Token 预算",
-			Kind:         "budget",
-			Detail:       fmt.Sprintf("已用 %s / %s · %d 轮", formatCompactTokens(totalUsed), formatCompactTokens(totalLimit), totalTurns),
-			UsedText:     fmt.Sprintf("剩余 %.0f%%", rounded),
-			RemainingPct: rounded,
-			Healthy:      !anyPaused && remPct > 15,
-			Windows: []UsageQuotaWindow{
-				{ID: "budget-today", Label: "今日", RemainingPct: rounded},
-			},
-		})
 	}
 
 	return UsageSummaryResponse{

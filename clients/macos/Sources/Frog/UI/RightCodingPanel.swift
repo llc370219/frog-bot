@@ -15,6 +15,8 @@ struct RightCodingPanel: View {
     let server: ServerEntry?
 
     @State private var inspectedProjectID: String = ""
+    @State private var selectedWorktreePath: String = ""
+    @State private var worktrees: [AgyGitWorktree] = []
     @State private var projectFilter: MacProjectListFilter = .all
     @State private var searchText = ""
     @State private var previewTarget: FilePreviewTarget? = nil
@@ -24,17 +26,67 @@ struct RightCodingPanel: View {
         server.map { model.workspace(for: $0) }
     }
 
+    private func normalizedPath(_ p: String) -> String {
+        var s = p.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.count > 1 && s.hasSuffix("/") { s.removeLast() }
+        return s
+    }
+
+    /// 合并已登记项目 + 宿主机发现的 Git 仓库/会话项目（与左侧 Coding 列表一致）
+    private func allProjects(in agy: AgyStore) -> [AgyProject] {
+        var result = agy.projects
+        var knownKeys = Set<String>()
+        for p in agy.projects {
+            let np = normalizedPath(p.path)
+            if !np.isEmpty { knownKeys.insert(np) }
+            let nr = normalizedPath(p.git_repo_root ?? "")
+            if !nr.isEmpty { knownKeys.insert(nr) }
+        }
+        var buckets: [String: [AgySessionSummary]] = [:]
+        var order: [String] = []
+        for s in agy.sessions {
+            let repoKey = normalizedPath(s.git_repo_root ?? "")
+            let cwdKey = normalizedPath(s.cwd)
+            let key = !repoKey.isEmpty ? repoKey : cwdKey
+            guard !key.isEmpty, !knownKeys.contains(key), !key.hasSuffix("/data/brain") else { continue }
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(s)
+        }
+        for key in order {
+            guard let list = buckets[key], !list.isEmpty else { continue }
+            let branch = list.first(where: { normalizedPath($0.cwd) == key && !($0.git_branch ?? "").isEmpty })?.git_branch
+                ?? list.first(where: { !($0.git_branch ?? "").isEmpty })?.git_branch
+            let repoRoot = list.first(where: { !($0.git_repo_root ?? "").isEmpty })?.git_repo_root
+            result.append(AgyProject(id: "cwd:\(key)", name: Fmt.base(key), path: key, managed: false, branch: branch, git_repo_root: repoRoot))
+        }
+        return result
+    }
+
     private func resolvedProject(in agy: AgyStore) -> AgyProject? {
+        let projects = allProjects(in: agy)
         if !inspectedProjectID.isEmpty,
-           let p = agy.projects.first(where: { $0.id == inspectedProjectID }) {
+           let p = projects.first(where: { $0.id == inspectedProjectID }) {
             return p
         }
-        if let selPID = model.codingSelection?.projectID,
-           !selPID.isEmpty,
-           let p = agy.projects.first(where: { $0.id == selPID }) {
-            return p
+        if let sel = model.codingSelection {
+            if !sel.projectID.isEmpty,
+               let p = projects.first(where: { $0.id == sel.projectID }) {
+                return p
+            }
+            if let sess = agy.sessions.first(where: { $0.id == sel.sessionID }) {
+                let sRepo = normalizedPath(sess.git_repo_root ?? "")
+                let sCwd = normalizedPath(sess.cwd)
+                if let p = projects.first(where: {
+                    let pp = normalizedPath($0.path)
+                    let pr = normalizedPath($0.git_repo_root ?? "")
+                    return (!sRepo.isEmpty && (pr == sRepo || pp == sRepo))
+                        || (!sCwd.isEmpty && pp == sCwd)
+                }) {
+                    return p
+                }
+            }
         }
-        return agy.activeProject ?? agy.projects.first
+        return agy.activeProject ?? projects.first
     }
 
     var body: some View {
@@ -54,8 +106,22 @@ struct RightCodingPanel: View {
                 .task(id: server.id) {
                     await ws.refreshWorkspace()
                 }
+                .onChange(of: model.codingSelection?.sessionID) { _, newSID in
+                    if let newSID, let sess = ws.agy.sessions.first(where: { $0.id == newSID }) {
+                        let wt = normalizedPath((sess.git_worktree?.isEmpty == false ? sess.git_worktree! : sess.cwd))
+                        if !wt.isEmpty { selectedWorktreePath = wt }
+                        let sRepo = normalizedPath(sess.git_repo_root ?? "")
+                        if let match = allProjects(in: ws.agy).first(where: {
+                            (!sess.project_id.isEmpty && $0.id == sess.project_id)
+                                || (!sRepo.isEmpty && (normalizedPath($0.git_repo_root ?? "") == sRepo || normalizedPath($0.path) == sRepo))
+                                || (!wt.isEmpty && normalizedPath($0.path) == wt)
+                        }) {
+                            inspectedProjectID = match.id
+                        }
+                    }
+                }
                 .onChange(of: model.codingSelection?.projectID) { _, newPID in
-                    if let newPID, !newPID.isEmpty, ws.agy.projects.contains(where: { $0.id == newPID }) {
+                    if let newPID, !newPID.isEmpty, allProjects(in: ws.agy).contains(where: { $0.id == newPID }) {
                         inspectedProjectID = newPID
                     }
                 }
@@ -132,14 +198,34 @@ struct RightCodingPanel: View {
     @ViewBuilder
     private func fileTreePane(server: ServerEntry, workspace: MacHostWorkspaceStore) -> some View {
         let agy = workspace.agy
+        let projects = allProjects(in: agy)
         if let project = resolvedProject(in: agy) {
+            let activeRoot: String = {
+                let picked = normalizedPath(selectedWorktreePath)
+                if !picked.isEmpty, worktrees.contains(where: { normalizedPath($0.path) == picked }) {
+                    return picked
+                }
+                if let selSID = model.codingSelection?.sessionID,
+                   let sess = agy.sessions.first(where: { $0.id == selSID }) {
+                    let sRepo = normalizedPath(sess.git_repo_root ?? "")
+                    let pRepo = normalizedPath(project.git_repo_root ?? project.path)
+                    if !sRepo.isEmpty && sRepo == pRepo {
+                        let sWT = normalizedPath((sess.git_worktree?.isEmpty == false ? sess.git_worktree! : sess.cwd))
+                        if !sWT.isEmpty { return sWT }
+                    }
+                }
+                return normalizedPath(project.path)
+            }()
+            let activeWT = worktrees.first(where: { normalizedPath($0.path) == activeRoot })
+
             VStack(spacing: 0) {
                 // 当前项目切换栏 + Git 状态
                 HStack(spacing: 6) {
                     Menu {
-                        ForEach(agy.projects) { p in
+                        ForEach(projects) { p in
                             Button {
                                 inspectedProjectID = p.id
+                                selectedWorktreePath = normalizedPath(p.path)
                             } label: {
                                 if p.id == project.id {
                                     Label(p.name, systemImage: "checkmark")
@@ -177,23 +263,61 @@ struct RightCodingPanel: View {
                     .buttonStyle(.plain)
                     .menuIndicator(.hidden)
 
-                    if let branch = project.branch, !branch.isEmpty {
-                        HStack(spacing: 3) {
-                            Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 9))
-                            Text(branch)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .lineLimit(1)
+                    if let branch = activeWT?.branch ?? project.branch, !branch.isEmpty {
+                        if worktrees.count > 1 {
+                            Menu {
+                                ForEach(worktrees) { wt in
+                                    let isCur = normalizedPath(wt.path) == activeRoot
+                                    Button {
+                                        selectedWorktreePath = normalizedPath(wt.path)
+                                    } label: {
+                                        let label = wt.is_main ? "\(wt.branch) · 主分支" : wt.branch
+                                        if isCur {
+                                            Label(label, systemImage: "checkmark")
+                                        } else {
+                                            Text(label)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .font(.system(size: 9))
+                                    Text(branch)
+                                        .font(.system(size: 10.5, design: .monospaced))
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                        .foregroundStyle(Theme.fg4)
+                                }
+                                .foregroundStyle(Theme.fg2)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2.5)
+                                .background(Theme.s2, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
+                            }
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .help("切换当前项目的 Git 分区")
+                        } else {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.system(size: 9))
+                                Text(branch)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(Theme.fg3)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(Theme.s2, in: Capsule())
                         }
-                        .foregroundStyle(Theme.fg3)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(Theme.s2, in: Capsule())
                     }
 
                     Spacer(minLength: 2)
 
-                    if let changed = project.changed_files, changed > 0 {
+                    if let changed = activeWT?.changed_files ?? project.changed_files, changed > 0 {
                         Text("\(changed) 改动")
                             .font(.system(size: 10, weight: .medium).monospacedDigit())
                             .foregroundStyle(Theme.warn)
@@ -202,9 +326,9 @@ struct RightCodingPanel: View {
                             .background(Theme.warnSoft, in: Capsule())
                     }
 
-                    if server.config.isLocalHost, !project.path.isEmpty {
+                    if server.config.isLocalHost, !activeRoot.isEmpty {
                         Button {
-                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: project.path)
+                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: activeRoot)
                         } label: {
                             Image(systemName: "arrow.up.forward.square")
                                 .font(.system(size: 11))
@@ -215,6 +339,41 @@ struct RightCodingPanel: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
+
+                // Git 分区快捷条（多 worktree 时直接展示可切换）
+                if worktrees.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(worktrees) { wt in
+                                let isSel = normalizedPath(wt.path) == activeRoot
+                                Button {
+                                    selectedWorktreePath = normalizedPath(wt.path)
+                                } label: {
+                                    HStack(spacing: 3.5) {
+                                        Image(systemName: "arrow.triangle.branch")
+                                            .font(.system(size: 9))
+                                        Text(wt.branch)
+                                            .font(.system(size: 10.5, weight: isSel ? .semibold : .regular, design: .monospaced))
+                                            .lineLimit(1)
+                                        if let c = wt.changed_files, c > 0 {
+                                            Text("\(c)")
+                                                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                                                .foregroundStyle(isSel ? Theme.onAccent.opacity(0.85) : Theme.fg4)
+                                        }
+                                    }
+                                    .foregroundStyle(isSel ? Theme.onAccent : Theme.fg2)
+                                    .padding(.horizontal, 7.5)
+                                    .padding(.vertical, 3)
+                                    .background(isSel ? Theme.accent : Theme.s2, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: isSel ? 0 : 0.5))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                    }
+                    .padding(.bottom, 6)
+                }
 
                 // 树内快速过滤
                 HStack(spacing: 6) {
@@ -244,15 +403,16 @@ struct RightCodingPanel: View {
                 ScrollView {
                     MacLiveProjectTreeView(
                         workspace: workspace,
-                        projectID: project.id,
+                        projectID: project.id.hasPrefix("cwd:") ? "" : project.id,
+                        rootPath: activeRoot,
                         filterText: searchText,
                         refreshNonce: treeRefreshNonce
                     ) { entry in
                         let rel = entry.path ?? entry.name
                         previewTarget = FilePreviewTarget(
-                            projectID: project.id,
+                            projectID: project.id.hasPrefix("cwd:") ? "" : project.id,
                             projectName: project.name,
-                            projectPath: project.path,
+                            projectPath: activeRoot,
                             relativePath: rel,
                             fileName: entry.name
                         )
@@ -260,6 +420,13 @@ struct RightCodingPanel: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
                 }
+            }
+            .task(id: "\(project.id)|\(treeRefreshNonce.uuidString)") {
+                let fetched = await agy.loadWorktrees(
+                    projectID: project.id.hasPrefix("cwd:") ? "" : project.id,
+                    path: normalizedPath(project.path)
+                )
+                worktrees = fetched
             }
         } else {
             VStack(spacing: 9) {
@@ -284,7 +451,7 @@ struct RightCodingPanel: View {
     private func projectListPane(server: ServerEntry, workspace: MacHostWorkspaceStore) -> some View {
         let agy = workspace.agy
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = agy.projects.filter { p in
+        let filtered = allProjects(in: agy).filter { p in
             switch projectFilter {
             case .all: break
             case .dirty:
@@ -401,7 +568,15 @@ private struct MacProjectListCard: View {
     @State private var showBotLinksPopover = false
 
     private var projSessions: [AgySessionSummary] {
-        workspace.agy.sessions.filter { $0.project_id == project.id }
+        let normPath = project.path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normRepo = (project.git_repo_root ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return workspace.agy.sessions.filter { s in
+            if !project.id.hasPrefix("cwd:"), !s.project_id.isEmpty, s.project_id == project.id { return true }
+            let sr = (s.git_repo_root ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !normRepo.isEmpty, !sr.isEmpty, sr == normRepo { return true }
+            if !normPath.isEmpty, (s.cwd == normPath || sr == normPath) { return true }
+            return false
+        }
     }
 
     private var activeAgentIDs: [String] {
@@ -484,29 +659,31 @@ private struct MacProjectListCard: View {
                     }
                 }
 
-                if !activeAgentIDs.isEmpty && !linkedBots.isEmpty {
-                    Rectangle().fill(Theme.line2).frame(width: 1, height: 10)
-                }
-
-                Button {
-                    showBotLinksPopover.toggle()
-                } label: {
-                    if !linkedBots.isEmpty {
-                        HStack(spacing: 3) {
-                            ForEach(linkedBots.prefix(3), id: \.profile.id) { item in
-                                BotAvatar(client: server.client, profile: item.profile, size: 15)
-                            }
-                        }
-                    } else {
-                        Label("关联 Bot", systemImage: "link")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Theme.fg4)
+                if !project.id.hasPrefix("cwd:") {
+                    if !activeAgentIDs.isEmpty && !linkedBots.isEmpty {
+                        Rectangle().fill(Theme.line2).frame(width: 1, height: 10)
                     }
-                }
-                .buttonStyle(.plain)
-                .help("管理关联到此项目的 Bot（也会同步到下方关系网）")
-                .popover(isPresented: $showBotLinksPopover, arrowEdge: .leading) {
-                    ProjectLinkedBotsPopover(workspace: workspace, project: project)
+
+                    Button {
+                        showBotLinksPopover.toggle()
+                    } label: {
+                        if !linkedBots.isEmpty {
+                            HStack(spacing: 3) {
+                                ForEach(linkedBots.prefix(3), id: \.profile.id) { item in
+                                    BotAvatar(client: server.client, profile: item.profile, size: 15)
+                                }
+                            }
+                        } else {
+                            Label("关联 Bot", systemImage: "link")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Theme.fg4)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("管理关联到此项目的 Bot（也会同步到下方关系网）")
+                    .popover(isPresented: $showBotLinksPopover, arrowEdge: .leading) {
+                        ProjectLinkedBotsPopover(workspace: workspace, project: project)
+                    }
                 }
 
                 Spacer(minLength: 4)
@@ -540,13 +717,15 @@ private struct MacProjectListCard: View {
         .contextMenu {
             Button("查看文件树", action: onOpenTree)
             Button("新建 Coding 对话", action: onNewSession)
-            Button("管理关联 Bot…") { showBotLinksPopover = true }
+            if !project.id.hasPrefix("cwd:") {
+                Button("管理关联 Bot…") { showBotLinksPopover = true }
+            }
             if server.config.isLocalHost, !project.path.isEmpty {
                 Button("在访达中打开") {
                     NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: project.path)
                 }
             }
-            if workspace.agy.projects.count > 1 {
+            if !project.id.hasPrefix("cwd:") && workspace.agy.projects.count > 1 {
                 Divider()
                 Button("移除项目关联", role: .destructive, action: onRemove)
             }
@@ -611,6 +790,7 @@ private struct ProjectLinkedBotsPopover: View {
 struct MacLiveProjectTreeView: View {
     let workspace: MacHostWorkspaceStore
     let projectID: String
+    var rootPath: String = ""
     let filterText: String
     let refreshNonce: UUID
     var onSelectFile: (AgyFileEntry) -> Void
@@ -622,7 +802,12 @@ struct MacLiveProjectTreeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            if let loadError, cache[""] == nil {
+            if projectID.isEmpty && rootPath.isEmpty {
+                Text("暂未绑定工作目录")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.fg4)
+                    .padding(8)
+            } else if let loadError, cache[""] == nil {
                 Text(loadError)
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.danger)
@@ -646,10 +831,13 @@ struct MacLiveProjectTreeView: View {
                 }
             }
         }
-        .task(id: "\(projectID)-\(refreshNonce.uuidString)") {
+        .task(id: "\(projectID)|\(rootPath)|\(refreshNonce.uuidString)") {
+            expandedDirs = []
             loadError = nil
-            if let cached = workspace.cachedFiles(projectID: projectID, dir: "") {
-                cache[""] = cached
+            if let cached = workspace.cachedFiles(projectID: projectID, rootPath: rootPath, dir: "") {
+                cache = ["": cached]
+            } else {
+                cache = [:]
             }
             await loadDirectory("")
         }
@@ -664,14 +852,14 @@ struct MacLiveProjectTreeView: View {
     }
 
     private func loadDirectory(_ dir: String) async {
-        guard !projectID.isEmpty else { return }
-        if cache[dir] == nil, let cached = workspace.cachedFiles(projectID: projectID, dir: dir) {
+        guard !projectID.isEmpty || !rootPath.isEmpty else { return }
+        if cache[dir] == nil, let cached = workspace.cachedFiles(projectID: projectID, rootPath: rootPath, dir: dir) {
             cache[dir] = cached
         }
         loadingDirs.insert(dir)
         defer { loadingDirs.remove(dir) }
         do {
-            let list = try await workspace.loadAndCacheFiles(projectID: projectID, dir: dir)
+            let list = try await workspace.loadAndCacheFiles(projectID: projectID, rootPath: rootPath, dir: dir)
             cache[dir] = list
             loadError = nil
         } catch where error.isCancellation {
@@ -907,7 +1095,7 @@ struct MacFilePreviewSheet: View {
             error = nil
             binaryNote = nil
             do {
-                let data = try await agy.readFile(projectID: target.projectID, path: target.relativePath)
+                let data = try await agy.readFile(projectID: target.projectID, rootPath: target.projectPath, path: target.relativePath)
                 if data.count > 1_000_000 {
                     binaryNote = "文件较大（\(Fmt.size(data.count))），请使用默认应用打开查看"
                 } else if let str = String(data: data, encoding: .utf8) {

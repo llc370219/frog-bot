@@ -699,4 +699,15 @@ func TestInspectGitWorktreeInfoGroupsSameRepo(t *testing.T) {
 	if pathMatchKey(infoMain.RepoRoot) != pathMatchKey(infoWT.RepoRoot) {
 		t.Fatalf("worktree RepoRoot %q != main RepoRoot %q", infoWT.RepoRoot, infoMain.RepoRoot)
 	}
+
+	wts := ListGitWorktrees(wtDir)
+	if len(wts) != 2 {
+		t.Fatalf("expected 2 worktrees, got %d: %+v", len(wts), wts)
+	}
+	if !wts[0].IsMain || pathMatchKey(wts[0].Path) != pathMatchKey(mainRepo) {
+		t.Fatalf("expected main worktree first, got %+v", wts[0])
+	}
+	if wts[1].IsMain || wts[1].Branch != "llc370219/piranha" || pathMatchKey(wts[1].Path) != pathMatchKey(wtDir) {
+		t.Fatalf("unexpected secondary worktree: %+v", wts[1])
+	}
 }

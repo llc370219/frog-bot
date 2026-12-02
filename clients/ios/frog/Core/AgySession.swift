@@ -3,6 +3,16 @@ import Observation
 
 // MARK: - 直连 Antigravity CLI (agy) 数据模型
 
+struct AgyGitWorktree: Codable, Hashable, Identifiable {
+    var path: String
+    var name: String
+    var branch: String
+    var is_main: Bool
+    var changed_files: Int?
+    var diff_summary: String?
+    var id: String { path }
+}
+
 struct AgyModeOption: Codable, Hashable, Identifiable {
     var id: String
     var name: String
@@ -675,14 +685,33 @@ final class AgyStore {
         try await client.send("POST", "/api/agy/fs/dirs", body: ["parent": parent, "name": name])
     }
 
-    func loadFiles(projectID: String, dir: String = "") async throws -> [AgyFileEntry] {
+    func loadFiles(projectID: String = "", rootPath: String = "", dir: String = "") async throws -> [AgyFileEntry] {
         var q: [URLQueryItem] = []
         if !dir.isEmpty { q.append(URLQueryItem(name: "dir", value: dir)) }
+        if !rootPath.isEmpty || projectID.isEmpty || projectID.hasPrefix("cwd:") {
+            if !projectID.isEmpty { q.append(URLQueryItem(name: "project_id", value: projectID)) }
+            if !rootPath.isEmpty { q.append(URLQueryItem(name: "root", value: rootPath)) }
+            return try await client.get("/api/agy/files", query: q)
+        }
         return try await client.get("/api/agy/projects/\(projectID)/files", query: q)
     }
 
-    func fileData(projectID: String, path: String) async throws -> Data {
-        try await client.data("/api/agy/projects/\(projectID)/files", query: [URLQueryItem(name: "path", value: path)])
+    func fileData(projectID: String = "", rootPath: String = "", path: String) async throws -> Data {
+        var q = [URLQueryItem(name: "path", value: path)]
+        if !rootPath.isEmpty || projectID.isEmpty || projectID.hasPrefix("cwd:") {
+            if !projectID.isEmpty { q.append(URLQueryItem(name: "project_id", value: projectID)) }
+            if !rootPath.isEmpty { q.append(URLQueryItem(name: "root", value: rootPath)) }
+            return try await client.data("/api/agy/files", query: q)
+        }
+        return try await client.data("/api/agy/projects/\(projectID)/files", query: q)
+    }
+
+    func loadWorktrees(projectID: String = "", path: String = "") async -> [AgyGitWorktree] {
+        var q: [URLQueryItem] = []
+        if !projectID.isEmpty { q.append(URLQueryItem(name: "project_id", value: projectID)) }
+        if !path.isEmpty { q.append(URLQueryItem(name: "path", value: path)) }
+        guard !q.isEmpty else { return [] }
+        return (try? await client.get("/api/agy/worktrees", query: q)) ?? []
     }
 
     func uploadProjectFile(projectID: String, file: URL) async throws -> Attachment {
