@@ -26,10 +26,26 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 	}
 	hr := bs.v2
 
-	// 1. Single-Pane Multiplexed WebSocket Gateway + Built-in Zero-Knowledge WSS Blind Relay (443-compatible!)
+	// 1. Single-Pane Multiplexed WebSocket Gateway + Direct E2EE WS + Optional Built-in WSS Blind Relay
 	mux.HandleFunc("GET /api/v2/ws", hr.WS.ServeWS)
-	wssRelay := remote.NewWSSBlindRelay(os.Getenv("FROGBOT_RELAY_TOKEN"))
-	mux.HandleFunc("GET /api/v2/relay/ws", wssRelay.ServeWS)
+	mux.HandleFunc("GET /api/v2/e2ee/ws", func(w http.ResponseWriter, r *http.Request) {
+		if bs.remote == nil {
+			http.Error(w, "E2EE 远程连接未启用", http.StatusServiceUnavailable)
+			return
+		}
+		bs.remote.ServeDirectWS(w, r)
+	})
+	relayTok := strings.TrimSpace(os.Getenv("FROGBOT_RELAY_TOKEN"))
+	allowPublicRelay := strings.EqualFold(strings.TrimSpace(os.Getenv("FROGBOT_PUBLIC_RELAY")), "1") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("FROGBOT_PUBLIC_RELAY")), "true")
+	if relayTok != "" || allowPublicRelay {
+		wssRelay := remote.NewWSSBlindRelay(relayTok)
+		mux.HandleFunc("GET /api/v2/relay/ws", wssRelay.ServeWS)
+	} else {
+		mux.HandleFunc("GET /api/v2/relay/ws", func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "内置盲中继默认关闭：请设置 FROGBOT_RELAY_TOKEN（或 FROGBOT_PUBLIC_RELAY=1），或运行 frog relay 启动独立中继", http.StatusForbidden)
+		})
+	}
 
 	// 2. Host V2 Status & Host Doctor
 	mux.HandleFunc("GET /api/v2/status", func(w http.ResponseWriter, r *http.Request) {
@@ -192,18 +208,58 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 		writeJSON(w, sess, nil)
 	})
 
-	// 6. FrogLink Mesh (Ed25519 Pairing, E2EE Delivery & Public NAT Relay Tunnel)
+	// 6. FrogLink Mesh (Ed25519 Pairing, Active Join, Revocation, E2EE Delivery & Public NAT Relay Tunnel)
 	mux.HandleFunc("GET /api/v2/mesh/peers", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"node_id":          hr.Mesh.Identity.NodeID,
+			"node_name":        hr.Config.NodeName,
 			"network_tag":      hr.Config.NetworkTag,
+			"public_url":       hr.Mesh.PublicURL,
 			"static_directory": hr.Mesh.StaticDirectory(),
 			"peers":            hr.Mesh.ListPeersStatus(),
 		}, nil)
 	})
+	mux.HandleFunc("POST /api/v2/mesh/config", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			NodeName   string `json:"node_name"`
+			NetworkTag string `json:"network_tag"`
+			PublicURL  string `json:"public_url"`
+		}
+		if !decodeJSON(w, r, &body, 8<<10) {
+			return
+		}
+		if strings.TrimSpace(body.NodeName) != "" {
+			hr.Config.NodeName = strings.TrimSpace(body.NodeName)
+		}
+		hr.Config.NetworkTag = strings.TrimSpace(body.NetworkTag)
+		hr.Config.PublicURL = strings.TrimRight(strings.TrimSpace(body.PublicURL), "/")
+		hr.Mesh.UpdateNodeMeta(hr.Config.NodeName, hr.Config.NetworkTag, hr.Config.PublicURL)
+		err := host.SaveHostConfig(hr.Layout.HostConfigPath(), hr.Config)
+		writeJSON(w, map[string]any{
+			"node_id":     hr.Mesh.Identity.NodeID,
+			"node_name":   hr.Config.NodeName,
+			"network_tag": hr.Config.NetworkTag,
+			"public_url":  hr.Config.PublicURL,
+		}, err)
+	})
 	mux.HandleFunc("POST /api/v2/mesh/pair-code", func(w http.ResponseWriter, r *http.Request) {
 		inv := hr.Mesh.CreatePairCode(10 * time.Minute)
 		writeJSON(w, inv, nil)
+	})
+	mux.HandleFunc("POST /api/v2/mesh/join", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			URL  string `json:"url"`
+			Code string `json:"code"`
+		}
+		if !decodeJSON(w, r, &body, 16<<10) {
+			return
+		}
+		peer, err := hr.Mesh.JoinPeer(r.Context(), body.URL, body.Code)
+		writeJSON(w, peer, err)
+	})
+	mux.HandleFunc("DELETE /api/v2/mesh/peers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		err := hr.Mesh.RemovePeer(r.PathValue("id"))
+		writeJSON(w, map[string]bool{"ok": err == nil}, err)
 	})
 	mux.HandleFunc("POST /api/v2/mesh/pair-accept", func(w http.ResponseWriter, r *http.Request) {
 		var req mesh.PairAcceptRequest

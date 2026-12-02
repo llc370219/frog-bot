@@ -26,11 +26,15 @@ type ClientTunnel struct {
 	dialRemote func(ctx context.Context, targetAddr string) (net.Conn, error)
 	closeUnder func() error
 
-	mu         sync.Mutex
-	ln         net.Listener
-	httpTr     *http.Transport
-	httpProxy  *httputil.ReverseProxy
-	closed     bool
+	e2eeURI string
+	e2eeMu  sync.Mutex
+	e2eeCli *E2EEGoClient
+
+	mu        sync.Mutex
+	ln        net.Listener
+	httpTr    *http.Transport
+	httpProxy *httputil.ReverseProxy
+	closed    bool
 }
 
 func StartClientTunnel(rawURI, deviceName string) (*ClientTunnel, error) {
@@ -42,6 +46,25 @@ func StartClientTunnel(rawURI, deviceName string) (*ClientTunnel, error) {
 	}
 
 	switch {
+	case strings.Contains(lower, "froge2ee://"):
+		opts, err := ParseE2EEURI(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		t.mode = ModeE2EE
+		t.serverName = opts.ServerName
+		t.e2eeURI = trimmed
+		t.closeUnder = func() error {
+			t.e2eeMu.Lock()
+			c := t.e2eeCli
+			t.e2eeCli = nil
+			t.e2eeMu.Unlock()
+			if c != nil {
+				return c.Close()
+			}
+			return nil
+		}
+
 	case strings.Contains(lower, "vless://"):
 		opts, err := ParseRealityURI(trimmed)
 		if err != nil {
@@ -66,7 +89,7 @@ func StartClientTunnel(rawURI, deviceName string) (*ClientTunnel, error) {
 		t.closeUnder = p2p.Close
 
 	default:
-		return nil, errors.New("未识别到有效的加密隧道连接码（支持 vless:// 与 frogp2p://）")
+		return nil, errors.New("未识别到有效的加密隧道连接码（支持 froge2ee://、vless:// 与 frogp2p://）")
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -77,37 +100,39 @@ func StartClientTunnel(rawURI, deviceName string) (*ClientTunnel, error) {
 	t.ln = ln
 	t.port = ln.Addr().(*net.TCPAddr).Port
 
-	t.httpTr = &http.Transport{
-		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-			return t.dialRemote(ctx, addr)
-		},
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   32,
-		IdleConnTimeout:       75 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-		DisableCompression:    true,
-	}
-	t.httpProxy = &httputil.ReverseProxy{
-		Director: func(req *http.Request) {
-			req.URL.Scheme = "http"
-			host := req.URL.Host
-			if host == "" {
-				host = req.Host
-			}
-			if !strings.Contains(host, ":") {
-				host = net.JoinHostPort(host, "80")
-			}
-			req.URL.Host = host
-			req.RequestURI = ""
-			if t.deviceName != "" && isFrogInternalHost(host) {
-				req.Header.Set("X-Frog-Device-Name", t.deviceName)
-			}
-		},
-		Transport:     t.httpTr,
-		FlushInterval: -1, // 零缓冲实时透传 SSE 流
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "加密隧道连接失败: " + err.Error()})
-		},
+	if t.mode != ModeE2EE {
+		t.httpTr = &http.Transport{
+			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				return t.dialRemote(ctx, addr)
+			},
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   32,
+			IdleConnTimeout:       75 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			DisableCompression:    true,
+		}
+		t.httpProxy = &httputil.ReverseProxy{
+			Director: func(req *http.Request) {
+				req.URL.Scheme = "http"
+				host := req.URL.Host
+				if host == "" {
+					host = req.Host
+				}
+				if !strings.Contains(host, ":") {
+					host = net.JoinHostPort(host, "80")
+				}
+				req.URL.Host = host
+				req.RequestURI = ""
+				if t.deviceName != "" && isFrogInternalHost(host) {
+					req.Header.Set("X-Frog-Device-Name", t.deviceName)
+				}
+			},
+			Transport:     t.httpTr,
+			FlushInterval: -1, // 零缓冲实时透传 SSE 流
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "加密隧道连接失败: " + err.Error()})
+			},
+		}
 	}
 
 	go t.acceptLoop(ln)
@@ -199,6 +224,10 @@ func (t *ClientTunnel) serveHTTPProxy(conn *bufferedConn) {
 			return
 		}
 		if req.Method == http.MethodConnect {
+			if t.dialRemote == nil {
+				_, _ = io.WriteString(conn, "HTTP/1.1 501 Not Implemented\r\n\r\n")
+				return
+			}
 			target := req.Host
 			if !strings.Contains(target, ":") {
 				target = net.JoinHostPort(target, "443")
@@ -215,13 +244,87 @@ func (t *ClientTunnel) serveHTTPProxy(conn *bufferedConn) {
 			return
 		}
 
-		// 标准 HTTP 代理请求（复用底层 VLESS-Reality / P2P 连接池与即时流式 Flush）
+		// 标准 HTTP 代理请求（支持 froge2ee://、VLESS-Reality 与 P2P 实时流式透传）
 		rw := newHTTPConnResponseWriter(conn)
-		t.httpProxy.ServeHTTP(rw, req)
+		if t.mode == ModeE2EE {
+			t.serveE2EEHTTP(rw, req)
+		} else {
+			t.httpProxy.ServeHTTP(rw, req)
+		}
 		rw.finish()
 		if req.Close || rw.shouldClose {
 			return
 		}
+	}
+}
+
+func (t *ClientTunnel) ensureE2EEClient(ctx context.Context) (*E2EEGoClient, error) {
+	t.e2eeMu.Lock()
+	if t.e2eeCli != nil {
+		select {
+		case <-t.e2eeCli.closed:
+			t.e2eeCli = nil
+		default:
+			c := t.e2eeCli
+			t.e2eeMu.Unlock()
+			return c, nil
+		}
+	}
+	t.e2eeMu.Unlock()
+
+	c, err := DialE2EEClient(ctx, t.e2eeURI, nil)
+	if err != nil {
+		return nil, err
+	}
+	t.e2eeMu.Lock()
+	if t.e2eeCli != nil {
+		_ = c.Close()
+		c = t.e2eeCli
+	} else {
+		t.e2eeCli = c
+	}
+	t.e2eeMu.Unlock()
+	return c, nil
+}
+
+func (t *ClientTunnel) serveE2EEHTTP(w http.ResponseWriter, req *http.Request) {
+	var body []byte
+	if req.Body != nil {
+		b, err := io.ReadAll(io.LimitReader(req.Body, 32<<20))
+		_ = req.Body.Close()
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "读取请求体失败"})
+			return
+		}
+		body = b
+	}
+	hdrs := make(map[string]string, len(req.Header)+1)
+	for k, vals := range req.Header {
+		if len(vals) > 0 {
+			hdrs[k] = strings.Join(vals, ", ")
+		}
+	}
+	if t.deviceName != "" && hdrs["X-Frog-Device-Name"] == "" {
+		hdrs["X-Frog-Device-Name"] = t.deviceName
+	}
+	path := req.URL.RequestURI()
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		path = req.URL.Path
+		if req.URL.RawQuery != "" {
+			path += "?" + req.URL.RawQuery
+		}
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+
+	c, err := t.ensureE2EEClient(req.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "E2EE 隧道连接失败: " + err.Error()})
+		return
+	}
+	if err := c.StreamHTTP(req.Context(), w, req.Method, path, hdrs, body); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "E2EE 隧道转发失败: " + err.Error()})
 	}
 }
 
@@ -276,6 +379,10 @@ func (t *ClientTunnel) serveSOCKS5(conn net.Conn) {
 	}
 	target := net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(portBuf[:]))))
 
+	if t.dialRemote == nil {
+		_, _ = conn.Write([]byte{0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	remote, err := t.dialRemote(ctx, target)
 	cancel()

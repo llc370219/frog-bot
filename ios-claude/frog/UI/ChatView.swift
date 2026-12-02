@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 和一个 Bot 的对话：时间线（消息、任务卡、审批卡）+ 底部工作条和输入框。
+/// 和一个 Bot 的真实对话：每句话独立气泡 + 原位长按表情与菜单 + 右侧配置侧边栏 + 后台任务抽屉。
 struct ChatView: View {
     @Environment(AppModel.self) private var model
     let session: BotSession
@@ -8,30 +8,167 @@ struct ChatView: View {
 
     @State private var error: String?
     @State private var trayOpen = false
+    @State private var drawerOpen = false
     @State private var atBottom = true
+    @State private var longPressedTarget: LongPressBubbleTarget? = nil
+    @State private var replyTarget: ReplyQuote? = nil
+    @State private var toastText: String? = nil
+
+    private var workspace: HostWorkspaceStore {
+        model.workspace(for: session.server)
+    }
 
     var body: some View {
-        timeline
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !session.connected && (session.ready || !session.server.isOnline) { reconnectBanner }
+        ZStack {
+            Theme.homeCanvas.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                topBar
+                if !session.connected && (session.ready || !session.server.isOnline) {
+                    reconnectBanner
+                }
+                timeline
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { bottom }
-            .background(Theme.canvas)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbar }
-            .toolbarBackground(.visible, for: .navigationBar)
-            .sheet(isPresented: $trayOpen) {
-                TaskTray(session: session)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+
+            if let target = longPressedTarget {
+                BubbleLongPressOverlay(
+                    target: target,
+                    onReact: { emoji in
+                        Haptics.tap()
+                        let mid = target.msg.id
+                        withAnimation(.easeOut(duration: 0.16)) { longPressedTarget = nil }
+                        Task {
+                            do { try await session.react(mid, emoji) }
+                            catch { self.error = error.localizedDescription }
+                        }
+                    },
+                    onReply: {
+                        Haptics.tap()
+                        let sender = target.msg.role == "user" ? "我" : session.profile.name
+                        withAnimation(.snappy(duration: 0.2)) {
+                            replyTarget = ReplyQuote(msgID: target.msg.id, senderName: sender, snippet: target.snippet)
+                            longPressedTarget = nil
+                        }
+                    },
+                    onCopy: {
+                        Haptics.success()
+                        copy(target.snippet)
+                        withAnimation(.easeOut(duration: 0.16)) { longPressedTarget = nil }
+                        showToast("已复制")
+                    },
+                    onDismiss: {
+                        withAnimation(.easeOut(duration: 0.16)) { longPressedTarget = nil }
+                    }
+                )
+                .zIndex(50)
             }
-            .onAppear {
-                if DebugFlags.openTray { DebugFlags.openTray = false; trayOpen = true }
-                model.selection = session.ref
-                model.route = .chat
-                model.chatOnScreen = true
+
+            if let toastText {
+                VStack {
+                    Text(toastText)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(Theme.fg)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .glassControl(shape: .capsule, elevated: true)
+                        .padding(.top, 64)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .zIndex(60)
             }
-            .onDisappear { model.chatOnScreen = false }
+
+            BotSettingsDrawer(
+                session: session,
+                workspace: workspace,
+                isPresented: $drawerOpen,
+                onOpenAdvancedSettings: { path.append(.bot(session.ref)) },
+                onOpenTasks: { trayOpen = true }
+            )
+            .zIndex(40)
+        }
+        .coordinateSpace(name: "chatRoot")
+        .toolbar(.hidden, for: .navigationBar)
+        .enableInteractivePop()
+        .sheet(isPresented: $trayOpen) {
+            TaskTray(session: session)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .onAppear {
+            if DebugFlags.openTray { DebugFlags.openTray = false; trayOpen = true }
+            model.selection = session.ref
+            model.route = .chat
+            model.chatOnScreen = true
+        }
+        .onDisappear {
+            model.chatOnScreen = false
+            session.persistSnapshot()
+        }
+    }
+
+    // MARK: 顶部悬浮毛玻璃栏（左返回 + 中间仅头像与 Bot 名 + 右侧边栏设置）
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                Haptics.tap()
+                if !path.isEmpty { path.removeLast() }
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.fg)
+                    .frame(width: 44, height: 44)
+                    .glassControl(shape: .circle, elevated: false)
+            }
+            .buttonStyle(GlassPressStyle())
+            .accessibilityLabel("返回")
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 9) {
+                BotAvatar(client: session.client, profile: session.profile, size: 28)
+                Text(session.profile.name)
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(Theme.fg)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 16)
+            .frame(height: 44)
+            .glassControl(shape: .capsule, elevated: false)
+
+            Spacer(minLength: 4)
+
+            Button {
+                Haptics.tap()
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                    drawerOpen = true
+                }
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 16.5, weight: .medium))
+                        .foregroundStyle(Theme.fg)
+                        .frame(width: 44, height: 44)
+                        .glassControl(shape: .circle, elevated: false)
+                    if session.pendingApprovals > 0 {
+                        Circle()
+                            .fill(Theme.warnDot)
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().strokeBorder(Theme.homeCanvas, lineWidth: 1.5))
+                            .offset(x: -2, y: 2)
+                    }
+                }
+            }
+            .buttonStyle(GlassPressStyle())
+            .accessibilityLabel("Bot 设置侧边栏")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
     }
 
     // MARK: 时间线
@@ -57,8 +194,6 @@ struct ChatView: View {
                         } else {
                             HStack { Spacer(); TypingDots(); Spacer() }.padding(.top, 120)
                         }
-                    } else if session.items.isEmpty {
-                        WelcomeView(session: session) { quickSend($0) }
                     }
                     ForEach(session.items, id: \.self) { item in
                         row(item)
@@ -88,8 +223,7 @@ struct ChatView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Theme.fg2)
                             .frame(width: 36, height: 36)
-                            .background(.regularMaterial, in: Circle())
-                            .overlay(Circle().strokeBorder(Theme.line, lineWidth: 0.5))
+                            .glassControl(shape: .circle, elevated: false)
                     }
                     .padding(.trailing, 14)
                     .padding(.bottom, 8)
@@ -114,7 +248,17 @@ struct ChatView: View {
         switch item.kind {
         case .msg:
             if let m = session.msgs[item.id] {
-                MessageRow(session: session, msg: m, canRegenerate: m.id == session.regenerateID) { error = $0 }
+                MessageRow(
+                    session: session,
+                    msg: m,
+                    canRegenerate: m.id == session.regenerateID,
+                    onLongPress: { target in
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            longPressedTarget = target
+                        }
+                    },
+                    onError: { error = $0 }
+                )
             }
         case .task:
             if let t = session.tasks[item.id] {
@@ -144,14 +288,25 @@ struct ChatView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.danger)
             }
-            Composer(session: session) { error = $0 }
+            Composer(session: session, replyTarget: $replyTarget) { error = $0 }
         }
         .frame(maxWidth: Theme.contentWidth)
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background(
+            LinearGradient(
+                stops: [
+                    .init(color: Theme.homeCanvas.opacity(0), location: 0),
+                    .init(color: Theme.homeCanvas.opacity(0.9), location: 0.4),
+                    .init(color: Theme.homeCanvas, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        )
     }
 
     private var reconnectBanner: some View {
@@ -164,135 +319,13 @@ struct ChatView: View {
         .foregroundStyle(Theme.fg3)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
-        .background(.bar)
+        .background(Theme.s2.opacity(0.75))
     }
 
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            ModelTitleMenu(session: session) { path.append(.bot(session.ref)) }
-        }
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Button { trayOpen = true } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "list.bullet.rectangle")
-                    if session.pendingApprovals > 0 {
-                        Circle().fill(Theme.warnDot).frame(width: 9, height: 9).offset(x: 4, y: -3)
-                    } else if session.working {
-                        Circle().fill(Theme.accent).frame(width: 7, height: 7).offset(x: 3, y: -2)
-                    }
-                }
-            }
-            .accessibilityLabel(session.pendingApprovals > 0 ? "任务（\(session.pendingApprovals) 个等你确认）" : "任务")
-            Menu {
-                Button { path.append(.scheduler(session.ref)) } label: { Label("自动调度器", systemImage: "calendar.badge.clock") }
-                Button { path.append(.bot(session.ref)) } label: { Label("Bot 设置", systemImage: "slider.horizontal.3") }
-                if session.working {
-                    Button(role: .destructive) { Task { try? await session.stopAll() } } label: {
-                        Label("停止全部任务", systemImage: "stop.circle")
-                    }
-                }
-                if let url = session.server.config.baseURL {
-                    Link(destination: url) { Label("在浏览器中打开", systemImage: "safari") }
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-        }
-    }
-
-    private func quickSend(_ text: String) {
-        Task {
-            do { try await session.send(text, files: []) } catch { self.error = error.localizedDescription }
-        }
-    }
-}
-
-/// 导航栏中间：Bot 名字 + 当前聊天模型，点开直接换模型（渠道整台设备共用，模型每个 Bot 各自选）。
-struct ModelTitleMenu: View {
-    let session: BotSession
-    var openSettings: () -> Void
-
-    @State private var settings: APISettings?
-    @State private var saving = false
-    @State private var error: String?
-
-    private var current: String {
-        let m = session.info?.chat_model ?? settings?.chatModel ?? ""
-        return m.isEmpty ? "未选模型" : m
-    }
-
-    var body: some View {
-        Menu {
-            if let settings {
-                let channels = settings.channels.filter(\.enabled)
-                if channels.isEmpty {
-                    Text("还没有可用的 API 渠道")
-                } else {
-                    ForEach(channels) { ch in
-                        Section(ch.name) {
-                            ForEach(ch.visibleModels, id: \.self) { m in
-                                Button { pick(ch.id, m) } label: {
-                                    if settings.chatChannelID == ch.id && settings.chatModel == m {
-                                        Label(m, systemImage: "checkmark")
-                                    } else {
-                                        Text(m)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Text("正在读取模型…")
-            }
-            Divider()
-            Button(action: openSettings) { Label("Bot 设置和任务模型…", systemImage: "slider.horizontal.3") }
-        } label: {
-            VStack(spacing: 1) {
-                Text(session.profile.name)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.fg)
-                    .lineLimit(1)
-                HStack(spacing: 3) {
-                    if saving { ProgressView().controlSize(.mini) }
-                    if session.server.config.isInsecure {
-                        Image(systemName: "lock.open.fill").font(.system(size: 9)).foregroundStyle(Theme.warn)
-                    }
-                    Text(subtitle).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-                }
-                .font(.system(size: 11.5))
-                .foregroundStyle(error == nil ? Theme.fg3 : Theme.danger)
-            }
-            .frame(maxWidth: 240)
-        }
-        .task(id: session.ref) { await load() }
-        .onChange(of: session.info?.chat_model) { Task { await load() } }
-    }
-
-    private var subtitle: String {
-        if let error { return error }
-        return session.isLocalDevice ? current : "\(session.deviceName) · \(current)"
-    }
-
-    private func load() async {
-        settings = try? await session.loadSettings()
-    }
-
-    private func pick(_ channel: String, _ m: String) {
-        saving = true
-        error = nil
-        Task {
-            do {
-                try await session.setChatModel(channel: channel, model: m)
-                await load()
-                Haptics.success()
-            } catch {
-                self.error = "换模型失败"
-                Haptics.error()
-            }
-            saving = false
+    private func showToast(_ text: String) {
+        withAnimation(.snappy(duration: 0.2)) { toastText = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
+            withAnimation(.easeOut(duration: 0.2)) { toastText = nil }
         }
     }
 }
@@ -318,67 +351,5 @@ struct LiveTurn: View {
                     .foregroundStyle(Theme.fg3)
             }
         }
-    }
-}
-
-/// 新 Bot 的空对话
-struct WelcomeView: View {
-    let session: BotSession
-    var onPick: (String) -> Void
-
-    private let ideas: [(String, String, String)] = [
-        ("folder", "整理工作区", "看看工作区里有什么，写一份 notes.md 总结"),
-        ("terminal", "写代码并运行", "写一个 hello.go 并运行它"),
-        ("checklist", "先记个待办", "帮我记个待办：明天整理 README，先别开始"),
-        ("alarm", "定个提醒", "帮我创建一个明天上午 9 点的单次提醒：整理 README"),
-    ]
-
-    var body: some View {
-        VStack(spacing: 0) {
-            BotAvatar(client: session.client, profile: session.profile, size: 64)
-            Text("你好，我是 \(session.profile.name)")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(Theme.fg)
-                .padding(.top, 16)
-            Text(intro)
-                .font(.system(size: 14.5))
-                .foregroundStyle(Theme.fg3)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(ideas, id: \.1) { idea in
-                    Button { onPick(idea.2) } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 7) {
-                                Image(systemName: idea.0).font(.system(size: 14)).foregroundStyle(Theme.accent)
-                                Text(idea.1).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.fg)
-                            }
-                            Text(idea.2)
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.fg3)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-                        .background(Theme.s2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.top, 26)
-        }
-        .frame(maxWidth: 520)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 50)
-    }
-
-    private var intro: String {
-        if let ins = session.profile.instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !ins.isEmpty {
-            return ins.count > 90 ? String(ins.prefix(88)) + "…" : ins
-        }
-        return "能在「\(session.deviceName)」的工作区里写代码、跑命令、管服务器。复杂的事我会拆成任务在后台做。"
     }
 }

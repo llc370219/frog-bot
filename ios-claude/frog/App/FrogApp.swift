@@ -28,7 +28,6 @@ struct FrogApp: App {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         #if DEBUG
-        // 截图检查界面时不要弹通知授权框
         if ProcessInfo.processInfo.arguments.contains("-frogScreen") {
             UNUserNotificationCenter.current().delegate = self
             return true
@@ -53,6 +52,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 /// App 里的页面（导航栈的路径）
 enum Nav: Hashable {
     case chat(BotRef)
+    case projectDetail(server: UUID, projectID: String)
     case scheduler(BotRef)
     case bot(BotRef)
     case channels(BotRef)
@@ -65,6 +65,10 @@ enum Nav: Hashable {
     case proxyGateway(UUID)
     case relay
     case notifications
+    case sshHosts
+    case sshKeys
+    case sshKnownHosts
+    case sshTerminal(UUID)
 }
 
 struct RootView: View {
@@ -75,20 +79,27 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        Group {
-            if model.servers.isEmpty {
-                FirstRunView()
-            } else {
-                NavigationStack(path: $path) {
+        NavigationStack(path: $path) {
+            Group {
+                if model.servers.isEmpty {
+                    FirstRunView()
+                } else {
                     HomeView(path: $path)
-                        .navigationDestination(for: Nav.self) {
-                            destination($0)
-                                .toolbar(.visible, for: .navigationBar)
-                        }
+                }
+            }
+            .navigationDestination(for: Nav.self) { nav in
+                switch nav {
+                case .chat, .agyChat, .projectDetail, .sshTerminal:
+                    destination(nav)
+                        .toolbar(.hidden, for: .navigationBar)
+                default:
+                    destination(nav)
+                        .toolbar(.visible, for: .navigationBar)
                 }
             }
         }
         .tint(Theme.accent)
+        .toggleStyle(MonochromeToggleStyle())
         .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
@@ -115,12 +126,61 @@ struct RootView: View {
         }
     }
 
-    /// 调试用：`-frogScreen chat|tasks|settings|relay|bot|channels|scheduler` 启动后直接打开某一页（截图检查界面）
+    /// 调试用：`-frogHost http://127.0.0.1:PORT -frogScreen bot|coding|schedule|scheduleGrid|projects|chat|tasks|settings|...`
     private func debugScreen() async {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
+        if let hi = args.firstIndex(of: "-frogHost"), hi + 1 < args.count {
+            let hostAddr = args[hi + 1]
+            if model.servers.isEmpty || !model.servers.contains(where: { $0.config.url == hostAddr }) {
+                try? await model.connect(existing: nil, name: "本地调试", address: hostAddr, username: "admin", password: "")
+            }
+        }
         guard let i = args.firstIndex(of: "-frogScreen"), i + 1 < args.count else { return }
         let screen = args[i + 1]
+        switch screen {
+        case "bot":
+            UserDefaults.standard.set(HomeTab.bot.rawValue, forKey: "home.tab"); return
+        case "coding":
+            UserDefaults.standard.set(HomeTab.coding.rawValue, forKey: "home.tab"); return
+        case "schedule":
+            DebugFlags.scheduleGrid = false
+            UserDefaults.standard.set(HomeTab.schedule.rawValue, forKey: "home.tab"); return
+        case "scheduleGrid":
+            DebugFlags.scheduleGrid = true
+            UserDefaults.standard.set(HomeTab.schedule.rawValue, forKey: "home.tab"); return
+        case "projects":
+            UserDefaults.standard.set(HomeTab.projects.rawValue, forKey: "home.tab"); return
+        case "sshSettings":
+            UserDefaults.standard.set(true, forKey: Prefs.developerMode)
+            UserDefaults.standard.set(true, forKey: Prefs.sshEnabled)
+            path = [.settings]; return
+        case "sshHosts":
+            UserDefaults.standard.set(true, forKey: Prefs.developerMode)
+            UserDefaults.standard.set(true, forKey: Prefs.sshEnabled)
+            path = [.sshHosts]; return
+        case "sshKeys":
+            UserDefaults.standard.set(true, forKey: Prefs.developerMode)
+            UserDefaults.standard.set(true, forKey: Prefs.sshEnabled)
+            if SSHStore.shared.keys.isEmpty {
+                SSHStore.shared.generateEd25519Key(name: "主力 Ed25519", comment: "frog-ios", requireBiometrics: true)
+            }
+            path = [.sshKeys]; return
+        case "sshTerminal":
+            UserDefaults.standard.set(true, forKey: Prefs.developerMode)
+            UserDefaults.standard.set(true, forKey: Prefs.sshEnabled)
+            let targetID: UUID
+            if let existing = SSHStore.shared.hosts.first {
+                targetID = existing.id
+            } else {
+                let key = SSHStore.shared.keys.first ?? SSHStore.shared.generateEd25519Key(name: "主力 Ed25519", comment: "frog-ios", requireBiometrics: false)
+                let demo = SSHHostProfile(id: UUID(), name: "测试服务器", host: "127.0.0.1", port: 22222, username: "dev", authKind: .key, keyID: key.id, startupCommand: "", lastConnectedAt: nil)
+                SSHStore.shared.upsertHost(demo, password: nil)
+                targetID = demo.id
+            }
+            path = [.sshHosts, .sshTerminal(targetID)]; return
+        default: break
+        }
         for _ in 0..<60 {
             if let s = model.servers.first, s.isOnline, let g = s.devices.first(where: { $0.id == "local" }),
                let b = g.bots.first, model.session(BotRef(server: s.id, device: g.id, bot: b.id))?.ready == true {
@@ -151,6 +211,12 @@ struct RootView: View {
             } else {
                 Unavailable(text: "这个 Bot 现在连不上。服务器离线或 Bot 已删除。")
             }
+        case .projectDetail(let id, let projectID):
+            if let s = model.server(id) {
+                ProjectDetailView(server: s, projectID: projectID, path: $path)
+            } else {
+                Unavailable(text: "这台服务器已经移除了。")
+            }
         case .scheduler(let ref):
             if let s = model.session(ref) { SchedulerView(session: s) } else { Unavailable(text: "这个 Bot 现在连不上。") }
         case .bot(let ref): BotSettingsView(ref: ref)
@@ -172,6 +238,10 @@ struct RootView: View {
             if let s = model.server(id) { ProxyGatewayView(server: s) } else { Unavailable(text: "这台服务器已经移除了。") }
         case .relay: RelaySettingsView()
         case .notifications: NotificationSettingsView()
+        case .sshHosts: SSHHostsView(path: $path)
+        case .sshKeys: SSHKeysView()
+        case .sshKnownHosts: SSHKnownHostsView()
+        case .sshTerminal(let hostID): SSHTerminalView(hostID: hostID, path: $path)
         }
     }
 }
@@ -183,7 +253,7 @@ struct Unavailable: View {
     }
 }
 
-/// 首次打开欢迎页：无冗余文案，仅保留品牌标志与直接操作入口。
+/// 首次打开欢迎页：黑白灰极简风，扫码 / 粘贴连接码 / 手动连接主机。
 struct FirstRunView: View {
     @Environment(AppModel.self) private var model
     @State private var showingScanner = false
@@ -194,7 +264,7 @@ struct FirstRunView: View {
         VStack(spacing: 0) {
             Spacer()
 
-            FrogMark(size: 88)
+            FrogMark(size: 84)
             Text("frog")
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(Theme.fg)
@@ -244,7 +314,8 @@ struct FirstRunView: View {
         .frame(maxWidth: 360)
         .padding(.horizontal, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.canvas)
+        .background(Theme.homeCanvas.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showingScanner) {
             QRScannerSheet { code in
                 showingScanner = false
@@ -281,4 +352,5 @@ struct FirstRunView: View {
 @MainActor
 enum DebugFlags {
     static var openTray = false
+    static var scheduleGrid = false
 }

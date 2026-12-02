@@ -275,8 +275,64 @@ func (b *Bot) Handler(webDir string) http.Handler {
 	mux.HandleFunc("POST /api/secrets/requests/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true}, b.CancelSecret(r.PathValue("id")))
 	})
+	mux.HandleFunc("GET /api/workspace-config", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, b.WorkspaceConfig(), nil)
+	})
+	saveWorkspaceConfig := func(w http.ResponseWriter, r *http.Request) {
+		var payload BotWorkspaceConfig
+		if !decodeJSON(w, r, &payload, maxJSONBody) {
+			return
+		}
+		saved, err := b.SaveWorkspaceConfig(payload)
+		writeJSON(w, saved, err)
+	}
+	mux.HandleFunc("POST /api/workspace-config", saveWorkspaceConfig)
+	mux.HandleFunc("PUT /api/workspace-config", saveWorkspaceConfig)
 	mux.HandleFunc("GET /api/schedules", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, b.Schedules(), nil)
+	})
+	mux.HandleFunc("POST /api/schedules", func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			writeJSON(w, nil, errors.New("读取请求失败"))
+			return
+		}
+		draft, err := parseScheduleDraft(raw)
+		if err != nil {
+			writeJSON(w, nil, err)
+			return
+		}
+		draft.ID = ""
+		p, err := b.sched.Upsert(draft)
+		if err != nil {
+			writeJSON(w, nil, err)
+			return
+		}
+		writeJSON(w, p.Public(), nil)
+	})
+	mux.HandleFunc("PUT /api/schedules/{id}", func(w http.ResponseWriter, r *http.Request) {
+		existing, err := b.findSchedule(r.PathValue("id"))
+		if err != nil {
+			writeJSON(w, nil, err)
+			return
+		}
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			writeJSON(w, nil, errors.New("读取请求失败"))
+			return
+		}
+		draft, err := parseScheduleDraft(raw)
+		if err != nil {
+			writeJSON(w, nil, err)
+			return
+		}
+		draft.ID = existing.ID
+		p, err := b.sched.Upsert(draft)
+		if err != nil {
+			writeJSON(w, nil, err)
+			return
+		}
+		writeJSON(w, p.Public(), nil)
 	})
 	mux.HandleFunc("GET /api/schedules/{id}", func(w http.ResponseWriter, r *http.Request) {
 		p, err := b.findSchedule(r.PathValue("id"))
@@ -362,7 +418,7 @@ func (b *Bot) streamEvents(w http.ResponseWriter, r *http.Request, filter func(E
 	for _, e := range b.store.Since(last) {
 		send(e)
 	}
-	busyData, _ := json.Marshal(map[string]bool{"busy": busy})
+	busyData, _ := json.Marshal(map[string]any{"busy": busy, "latest_seq": b.store.LatestSeq()})
 	send(Event{Kind: "replay.done", Time: time.Now(), Data: busyData})
 	flusher.Flush()
 	ping := time.NewTicker(20 * time.Second)

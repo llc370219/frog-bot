@@ -30,6 +30,8 @@ final class BotSession {
     var connected = false
     var loadError: String? = nil
     var info: BotInfo?
+    var workspaceConfig: BotWorkspaceConfig = .default
+    var cachedSchedules: [Schedule] = []
 
     // 输入框状态按 Bot 保留：切走再回来，草稿和附件还在
     var draft = ""
@@ -38,12 +40,43 @@ final class BotSession {
     @ObservationIgnored var lastSeq: Int64 = 0
     @ObservationIgnored var onNews: ((BotSession, String, NewsKind) -> Void)?
     @ObservationIgnored private var streamTask: Task<Void, Never>?
+    @ObservationIgnored private var needsFullResync = false
+    @ObservationIgnored private var replayingNow = false
 
     init(ref: BotRef, profile: BotProfile, deviceName: String, server: ServerEntry) {
         self.ref = ref
         self.profile = profile
         self.deviceName = deviceName
         self.server = server
+        // Local-First：冷启动直接恢复本地历史快照与游标，零白屏秒开
+        if let snap = LocalCacheStore.shared.loadBotSession(ref: ref) {
+            self.lastSeq = snap.lastSeq
+            self.items = snap.items
+            self.msgs = snap.msgs
+            self.tasks = snap.tasks
+            self.approvals = snap.approvals
+            self.info = snap.info
+            self.workspaceConfig = snap.workspaceConfig
+            self.cachedSchedules = snap.schedules
+            self.draft = snap.draft
+            self.ready = true
+        }
+    }
+
+    func persistSnapshot() {
+        let snap = BotSessionSnapshot(
+            lastSeq: lastSeq,
+            items: items,
+            msgs: msgs,
+            tasks: tasks,
+            approvals: approvals,
+            info: info,
+            workspaceConfig: workspaceConfig,
+            schedules: cachedSchedules,
+            draft: draft,
+            savedAt: Date()
+        )
+        LocalCacheStore.shared.saveBotSession(snap, ref: ref)
     }
 
     var client: ServerClient { server.client }
@@ -101,6 +134,9 @@ final class BotSession {
                     self.server.markNeedsLogin()
                     return
                 }
+                if end == .resync {
+                    continue // 服务端日志已重置，立即从 seq=0 校准拉取，无需等待 2 秒
+                }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
@@ -113,9 +149,10 @@ final class BotSession {
         connected = false
     }
 
-    private enum StreamEnd { case dropped, unauthorized }
+    private enum StreamEnd { case dropped, unauthorized, resync }
 
     private func streamOnce() async -> StreamEnd {
+        needsFullResync = false
         var query: [URLQueryItem] = []
         if lastSeq > 0 { query.append(URLQueryItem(name: "after", value: String(lastSeq))) }
         var req = client.makeRequest("GET", basePath + "/stream", query: query)
@@ -133,28 +170,33 @@ final class BotSession {
             busy = false
             resetTurn()
             // 重放历史时先攒着，收到 replay.done 一次性合并，避免逐条刷新界面
-            var replaying = true
+            replayingNow = true
             var batch: [JSON] = []
             for try await line in lines {
                 guard line.hasPrefix("data:") else { continue } // id: 行和 ": ping" 心跳都不需要
                 var payload = line.dropFirst(5)
                 if payload.first == " " { payload = payload.dropFirst() }
                 guard let ev = JSON.parse(Data(payload.utf8)) else { continue }
-                if replaying {
+                if replayingNow {
                     batch.append(ev)
                     if ev["kind"].string == "replay.done" {
-                        replaying = false
                         for e in batch { handle(e) }
                         batch.removeAll()
+                        replayingNow = false
+                        if needsFullResync { return .resync }
+                        persistSnapshot()
                     }
                 } else {
                     handle(ev)
                 }
             }
             for e in batch { handle(e) }
+            replayingNow = false
         } catch where error.isCancellation {
+            replayingNow = false
             return .dropped
         } catch {
+            replayingNow = false
             if !ready { loadError = error.localizedDescription }
             // 断线：外层循环会重连
         }
@@ -179,7 +221,7 @@ final class BotSession {
     }
 
     private func news(_ text: String, _ kind: NewsKind) {
-        guard ready else { return } // 重放历史不提醒
+        guard ready && !replayingNow else { return } // 缓存重放或增量补齐期间不弹重复通知
         onNews?(self, text, kind)
     }
 
@@ -187,8 +229,20 @@ final class BotSession {
 
     private func apply(_ ev: JSON) {
         let d = ev["data"]
-        switch ev["kind"].str {
+        let kind = ev["kind"].str
+        switch kind {
         case "replay.done":
+            // 校验服务端事件日志是否重置/清空（防本地游标超前造成两端分叉）
+            if let serverLatest = d["latest_seq"].double, Int64(serverLatest) < lastSeq {
+                lastSeq = 0
+                items = []
+                msgs = [:]
+                tasks = [:]
+                approvals = [:]
+                LocalCacheStore.shared.deleteBotSession(ref: ref)
+                needsFullResync = true
+                return
+            }
             ready = true
             busy = d["busy"].bool
             scheduleRevision += 1
@@ -316,6 +370,10 @@ final class BotSession {
         default:
             break
         }
+        // 实时增量持久化（重放期间由 replay.done 统一批量落盘，避免重复序列化）
+        if !replayingNow && (ev["seq"].double ?? 0) > 0 {
+            persistSnapshot()
+        }
     }
 
     private func applyAgent(_ e: JSON) {
@@ -427,7 +485,10 @@ final class BotSession {
     // MARK: 操作
 
     func loadInfo() async {
-        info = try? await client.get(basePath + "/info", as: BotInfo.self)
+        if let fetched = try? await client.get(basePath + "/info", as: BotInfo.self) {
+            info = fetched
+            persistSnapshot()
+        }
     }
 
     func send(_ text: String, files: [Attachment]) async throws {
@@ -499,11 +560,49 @@ final class BotSession {
     }
 
     func schedules() async throws -> [Schedule] {
-        try await client.get(basePath + "/schedules")
+        let list: [Schedule] = try await client.get(basePath + "/schedules")
+        cachedSchedules = list
+        persistSnapshot()
+        return list
     }
 
     func schedule(_ id: String, _ action: String) async throws {
         try await client.post(basePath + "/schedules/\(id)/\(action)")
+    }
+
+    @discardableResult
+    func createSchedule(_ draft: ScheduleDraftPayload) async throws -> Schedule {
+        let created: Schedule = try await client.send("POST", basePath + "/schedules", body: draft)
+        scheduleRevision += 1
+        return created
+    }
+
+    @discardableResult
+    func updateSchedule(id: String, _ draft: ScheduleDraftPayload) async throws -> Schedule {
+        let updated: Schedule = try await client.send("PUT", basePath + "/schedules/\(id)", body: draft)
+        scheduleRevision += 1
+        return updated
+    }
+
+    func loadWorkspaceConfig() async {
+        guard isLocalDevice else { return }
+        if let cfg: BotWorkspaceConfig = try? await client.get(basePath + "/workspace-config") {
+            workspaceConfig = cfg
+            persistSnapshot()
+        }
+    }
+
+    @discardableResult
+    func saveWorkspaceConfig(_ cfg: BotWorkspaceConfig) async throws -> BotWorkspaceConfig {
+        guard isLocalDevice else {
+            workspaceConfig = cfg
+            persistSnapshot()
+            return cfg
+        }
+        let saved: BotWorkspaceConfig = try await client.send("POST", basePath + "/workspace-config", body: cfg)
+        workspaceConfig = saved
+        persistSnapshot()
+        return saved
     }
 
     func fileData(_ path: String, download: Bool = false) async throws -> Data {

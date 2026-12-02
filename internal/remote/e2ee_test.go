@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -149,7 +150,7 @@ func TestE2EEBlindRelayEndToEndAndZeroKnowledgeAndRevocation(t *testing.T) {
 }
 
 func TestE2EEAutoEnableOutOfBoxAndOptOut(t *testing.T) {
-	if DefaultE2EERelayURL != "wss://relay.632219.xyz/ws" {
+	if DefaultE2EERelayURL != "wss://relay.632219.xyz:63221/ws" {
 		t.Fatalf("unexpected DefaultE2EERelayURL: %q", DefaultE2EERelayURL)
 	}
 	dir := t.TempDir()
@@ -197,7 +198,7 @@ func TestE2EEAutoEnableOutOfBoxAndOptOut(t *testing.T) {
 		}
 	}()
 	st := mgr.Status()
-	if st.Mode != ModeE2EE || !st.UsingDefaultRelay || st.EffectiveRelayURL != "wss://relay.632219.xyz/ws" {
+	if st.Mode != ModeE2EE || !st.UsingDefaultRelay || st.EffectiveRelayURL != "wss://relay.632219.xyz:63221/ws" {
 		t.Fatalf("expected auto-enabled ModeE2EE with built-in default relay immediately on first launch, got %+v", st)
 	}
 
@@ -224,8 +225,8 @@ func TestE2EEAutoEnableOutOfBoxAndOptOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseE2EEURI: %v", err)
 	}
-	if opts.RelayURL != "wss://relay.632219.xyz/ws" {
-		t.Fatalf("expected pairing URI relay=wss://relay.632219.xyz/ws, got %q", opts.RelayURL)
+	if opts.RelayURL != "wss://relay.632219.xyz:63221/ws" {
+		t.Fatalf("expected pairing URI relay=wss://relay.632219.xyz:63221/ws, got %q", opts.RelayURL)
 	}
 
 	// 2. Explicit opt-out (`mode: "off"`) MUST persist across restarts even when AutoEnableE2EE=true
@@ -378,6 +379,153 @@ func TestE2EELargeSSEReplayCoalescingAndReplayDone(t *testing.T) {
 	if err != nil || codeBig != 200 || len(bigBody) != 140<<10 {
 		t.Fatalf("large chunked GET failed: code=%d len=%d err=%v", codeBig, len(bigBody), err)
 	}
+}
+
+func TestE2EEReplayProtectionAndWSTunnelAndDirectModes(t *testing.T) {
+	var hits int
+	var hitsMu sync.Mutex
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	app := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/action":
+			hitsMu.Lock()
+			hits++
+			n := hits
+			hitsMu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]int{"hit": n})
+		case "/api/v2/ws":
+			ws, err := up.Upgrade(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer ws.Close()
+			_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"hello","protocol":"frogbot-v2"}`))
+			mt, data, err := ws.ReadMessage()
+			if err == nil {
+				_ = ws.WriteMessage(mt, append([]byte("echo:"), data...))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	mgr, err := NewManager(t.TempDir(), app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	// 1. Bare-IP VPS direct mode (relay=off + public_host=203.0.113.10 + direct listener on 127.0.0.1:0)
+	st, err := mgr.UpdateConfig(SaveInput{
+		Mode:          ModeE2EE,
+		E2EERelayURL:  E2EERelayOffSentinel,
+		E2EELANListen: "127.0.0.1:0",
+		PublicHost:    "203.0.113.10",
+		ServerName:    "独立公网VPS",
+	})
+	if err != nil {
+		t.Fatalf("UpdateConfig bare-IP direct: %v", err)
+	}
+	if !st.Ready || !strings.HasPrefix(st.E2EELANAddr, "203.0.113.10:") || !strings.Contains(st.StatusText, "独立公网直连就绪") {
+		t.Fatalf("unexpected bare-IP direct status: %+v", st)
+	}
+
+	// 2. Own domain WSS direct mode (`/api/v2/e2ee/ws` served directly by Manager.ServeDirectWS, zero outbound relay dial!)
+	directLn := newPipeListener()
+	defer directLn.Close()
+	directSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v2/e2ee/ws" {
+			mgr.ServeDirectWS(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})}
+	go func() { _ = directSrv.Serve(directLn) }()
+	defer directSrv.Close()
+
+	pipeDialer := &websocket.Dialer{
+		NetDialContext:    func(_ context.Context, _, _ string) (net.Conn, error) { return directLn.Dial() },
+		NetDialTLSContext: func(_ context.Context, _, _ string) (net.Conn, error) { return directLn.Dial() },
+	}
+
+	stDomain, err := mgr.UpdateConfig(SaveInput{
+		Mode:              ModeE2EE,
+		E2EERelayURL:      "wss://bot.example.com/api/v2/e2ee/ws",
+		E2EELANListen:     "127.0.0.1:0",
+		E2EERoutePriority: RoutePriorityRelay,
+		ServerName:        "自有域名主机",
+	})
+	if err != nil {
+		t.Fatalf("UpdateConfig self direct WSS: %v", err)
+	}
+	if !stDomain.Ready || !stDomain.RelayConnected || !strings.Contains(stDomain.StatusText, "自有域名直连已就绪") {
+		t.Fatalf("unexpected self direct WSS status: %+v", stDomain)
+	}
+
+	pair, err := mgr.CreatePair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := ParseE2EEURI(pair.PairCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.RoutePriority != RoutePriorityRelay {
+		t.Fatalf("expected default RoutePriority=relay, got %q", opts.RoutePriority)
+	}
+
+	client, err := DialE2EEClient(context.Background(), pair.PairCode, pipeDialer)
+	if err != nil {
+		t.Fatalf("DialE2EEClient direct WSS: %v", err)
+	}
+	defer client.Close()
+
+	// Normal HTTP request succeeds
+	code, body, err := client.DoRequest(context.Background(), "POST", "/api/action", nil)
+	if err != nil || code != 200 || !strings.Contains(string(body), `"hit":1`) {
+		t.Fatalf("POST /api/action failed: code=%d err=%v body=%s", code, err, string(body))
+	}
+
+	// Replay attack: re-sending an identical encrypted E2EEEnvelope (same ep + nonce) MUST be dropped!
+	rawFrame := []byte(`{"t":"req","s":"replay1","m":"POST","p":"/api/action"}`)
+	env, err := SealE2EE(client.sessionKey, "client:"+opts.PeerIDHex, "host", client.ephPubB64, rawFrame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, _ := jsonMarshalHelper(env)
+	client.wmu.Lock()
+	_ = client.ws.WriteMessage(websocket.TextMessage, wire)
+	_ = client.ws.WriteMessage(websocket.TextMessage, wire) // exact replay!
+	client.wmu.Unlock()
+	time.Sleep(150 * time.Millisecond)
+	hitsMu.Lock()
+	gotHits := hits
+	hitsMu.Unlock()
+	if gotHits != 2 {
+		t.Fatalf("replay protection failed: expected exactly 2 total hits (1 original + 1 first send, replay dropped), got %d", gotHits)
+	}
+
+	// WebSocket tunneling over E2EE (`/api/v2/ws`)
+	wsConn, err := client.OpenWS(context.Background(), "/api/v2/ws", nil)
+	if err != nil {
+		t.Fatalf("OpenWS /api/v2/ws over E2EE failed: %v", err)
+	}
+	defer wsConn.Close()
+	hello, err := wsConn.ReadMessage(context.Background())
+	if err != nil || !strings.Contains(string(hello), `"frogbot-v2"`) {
+		t.Fatalf("expected v2 hello over E2EE WS, got %q err=%v", string(hello), err)
+	}
+	if err := wsConn.WriteText([]byte("ping-v2")); err != nil {
+		t.Fatalf("wsConn.WriteText: %v", err)
+	}
+	echo, err := wsConn.ReadMessage(context.Background())
+	if err != nil || string(echo) != "echo:ping-v2" {
+		t.Fatalf("expected echo:ping-v2, got %q err=%v", string(echo), err)
+	}
+}
+
+func jsonMarshalHelper(v any) ([]byte, error) {
+	return json.Marshal(v)
 }
 
 type pipeListener struct {

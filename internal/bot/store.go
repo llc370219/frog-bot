@@ -427,6 +427,16 @@ func (s *Store) Since(after int64) []Event {
 	return out
 }
 
+// LatestSeq 返回日志中最新一条持久化事件的序号，供客户端校验本地游标是否超前（例如服务端重置数据目录）。
+func (s *Store) LatestSeq() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.log) == 0 {
+		return 0
+	}
+	return s.log[len(s.log)-1].Seq
+}
+
 // apply 是状态机：根据事件更新内存里的状态（调用方持有锁）。
 func (s *Store) apply(e Event) {
 	switch e.Kind {

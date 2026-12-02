@@ -30,11 +30,14 @@ type Config struct {
 
 // Project 是一个给 Coding CLI 工作的项目文件夹（托管目录或宿主机任意已有目录）。
 type Project struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Path      string    `json:"path"`
-	Managed   bool      `json:"managed"`
-	CreatedAt time.Time `json:"created_at"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Path         string    `json:"path"`
+	Managed      bool      `json:"managed"`
+	CreatedAt    time.Time `json:"created_at"`
+	Branch       string    `json:"branch,omitempty"`
+	ChangedFiles int       `json:"changed_files,omitempty"`
+	DiffSummary  string    `json:"diff_summary,omitempty"`
 }
 
 type ModeOption struct {
@@ -93,6 +96,8 @@ type SessionSummary struct {
 	Title              string    `json:"title"`
 	Mode               string    `json:"mode"`
 	Model              string    `json:"model,omitempty"`
+	ThinkingDepth      string    `json:"thinking_depth,omitempty"`
+	FastMode           bool      `json:"fast_mode,omitempty"`
 	Busy               bool      `json:"busy"`
 	PendingPermissions int       `json:"pending_permissions"`
 	QueuedCount        int       `json:"queued_count"`
@@ -165,16 +170,18 @@ var defaultModes = []ModeOption{
 }
 
 type savedSessionMeta struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"project_id"`
-	Cwd       string    `json:"cwd"`
-	Agent     string    `json:"agent,omitempty"`
-	NativeID  string    `json:"native_id,omitempty"`
-	Title     string    `json:"title,omitempty"`
-	Mode      string    `json:"mode,omitempty"`
-	Model     string    `json:"model,omitempty"`
-	Deleted   bool      `json:"deleted,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID            string    `json:"id"`
+	ProjectID     string    `json:"project_id"`
+	Cwd           string    `json:"cwd"`
+	Agent         string    `json:"agent,omitempty"`
+	NativeID      string    `json:"native_id,omitempty"`
+	Title         string    `json:"title,omitempty"`
+	Mode          string    `json:"mode,omitempty"`
+	Model         string    `json:"model,omitempty"`
+	ThinkingDepth string    `json:"thinking_depth,omitempty"`
+	FastMode      bool      `json:"fast_mode,omitempty"`
+	Deleted       bool      `json:"deleted,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type pendingPerm struct {
@@ -191,6 +198,8 @@ type sessionRuntime struct {
 	title         string
 	mode          string
 	model         string
+	thinkingDepth string
+	fastMode      bool
 	updatedAt     time.Time
 	loaded        bool
 	replaying     bool
@@ -454,11 +463,19 @@ var folderSlugRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$`)
 
 func (h *Hub) ListProjects() []Project {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if len(h.projects) == 0 {
+		h.mu.Unlock()
 		return []Project{}
 	}
-	return slices.Clone(h.projects)
+	out := slices.Clone(h.projects)
+	h.mu.Unlock()
+	for i := range out {
+		meta := inspectProjectGit(out[i].Path)
+		out[i].Branch = meta.Branch
+		out[i].ChangedFiles = meta.ChangedFiles
+		out[i].DiffSummary = meta.DiffSummary
+	}
+	return out
 }
 
 func (h *Hub) FindProject(id string) (Project, bool) {
@@ -1350,6 +1367,12 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 			if m.Model != "" {
 				s.Model = m.Model
 			}
+			if m.ThinkingDepth != "" {
+				s.ThinkingDepth = m.ThinkingDepth
+			}
+			if m.FastMode {
+				s.FastMode = true
+			}
 			if m.UpdatedAt.After(s.UpdatedAt) {
 				s.UpdatedAt = m.UpdatedAt
 			}
@@ -1390,15 +1413,17 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 				}
 			}
 			out = append(out, SessionSummary{
-				ID:        m.ID,
-				ProjectID: pid,
-				Cwd:       m.Cwd,
-				Agent:     ag,
-				AgentName: agentDisplayName(ag),
-				Title:     title,
-				Mode:      mode,
-				Model:     m.Model,
-				UpdatedAt: m.UpdatedAt,
+				ID:            m.ID,
+				ProjectID:     pid,
+				Cwd:           m.Cwd,
+				Agent:         ag,
+				AgentName:     agentDisplayName(ag),
+				Title:         title,
+				Mode:          mode,
+				Model:         m.Model,
+				ThinkingDepth: m.ThinkingDepth,
+				FastMode:      m.FastMode,
+				UpdatedAt:     m.UpdatedAt,
 			})
 		}
 	}
@@ -1438,6 +1463,8 @@ func (h *Hub) summaryFromRuntimeLocked(rt *sessionRuntime) SessionSummary {
 		Title:              title,
 		Mode:               mode,
 		Model:              rt.model,
+		ThinkingDepth:      rt.thinkingDepth,
+		FastMode:           rt.fastMode,
 		Busy:               rt.busy,
 		PendingPermissions: pending,
 		QueuedCount:        len(rt.queue),
@@ -1690,6 +1717,10 @@ func (h *Hub) getOrCreateRuntimeLocked(id, projectID, cwd, agentID string) *sess
 		if m.Model != "" {
 			rt.model = m.Model
 		}
+		if m.ThinkingDepth != "" {
+			rt.thinkingDepth = m.ThinkingDepth
+		}
+		rt.fastMode = m.FastMode
 		if !m.UpdatedAt.IsZero() {
 			rt.updatedAt = m.UpdatedAt
 		}
@@ -2128,6 +2159,11 @@ func (h *Hub) getOrCreatePiRunner(rt *sessionRuntime) (*piSessionRunner, error) 
 
 // UpdateSessionConfig 切换某个对话的权限模式、模型或标题。
 func (h *Hub) UpdateSessionConfig(ctx context.Context, sessionID, mode, model, title string) (SessionSummary, error) {
+	return h.UpdateSessionOptions(ctx, sessionID, mode, model, title, "", nil)
+}
+
+// UpdateSessionOptions 切换对话的权限模式、模型、标题、思考深度与 Fast 模式。
+func (h *Hub) UpdateSessionOptions(ctx context.Context, sessionID, mode, model, title, thinkingDepth string, fastMode *bool) (SessionSummary, error) {
 	rt, err := h.ensureLoaded(ctx, sessionID, "")
 	if err != nil {
 		return SessionSummary{}, err
@@ -2136,6 +2172,14 @@ func (h *Hub) UpdateSessionConfig(ctx context.Context, sessionID, mode, model, t
 
 	mode = strings.TrimSpace(mode)
 	model = strings.TrimSpace(model)
+	thinkingDepth = strings.ToLower(strings.TrimSpace(thinkingDepth))
+	if thinkingDepth != "" {
+		switch thinkingDepth {
+		case "off", "low", "medium", "high":
+		default:
+			return SessionSummary{}, fmt.Errorf("thinking_depth 仅支持 off/low/medium/high")
+		}
+	}
 
 	switch spec.Protocol {
 	case "acp":
@@ -2190,6 +2234,12 @@ func (h *Hub) UpdateSessionConfig(ctx context.Context, sessionID, mode, model, t
 			cap.defModel = model
 		}
 	}
+	if thinkingDepth != "" {
+		rt.thinkingDepth = thinkingDepth
+	}
+	if fastMode != nil {
+		rt.fastMode = *fastMode
+	}
 	if title = strings.TrimSpace(title); title != "" {
 		rt.title = truncateRunes(title, 60)
 	}
@@ -2202,6 +2252,8 @@ func (h *Hub) UpdateSessionConfig(ctx context.Context, sessionID, mode, model, t
 	m.Title = rt.title
 	m.Mode = rt.mode
 	m.Model = rt.model
+	m.ThinkingDepth = rt.thinkingDepth
+	m.FastMode = rt.fastMode
 	if m.UpdatedAt.IsZero() {
 		m.UpdatedAt = rt.updatedAt
 	}

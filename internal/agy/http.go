@@ -9,13 +9,17 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"frogbot/internal/onefrog"
 )
 
-const maxBody = 1 << 20
+const (
+	maxBody       = 1 << 20
+	maxProjUpload = 20 << 20
+)
 
 // Handler 暴露 /api/agy/... 路由（直连 agy 状态、项目文件夹、对话会话、实时流与权限确认）。
 func (h *Hub) Handler() http.Handler {
@@ -67,6 +71,15 @@ func (h *Hub) Handler() http.Handler {
 		serveProjectFile(w, r, proj.Path)
 	})
 
+	mux.HandleFunc("POST /api/agy/projects/{id}/uploads", func(w http.ResponseWriter, r *http.Request) {
+		proj, ok := h.FindProject(r.PathValue("id"))
+		if !ok {
+			http.Error(w, "项目不存在", http.StatusNotFound)
+			return
+		}
+		handleProjectUpload(w, r, proj.Path)
+	})
+
 	mux.HandleFunc("GET /api/agy/sessions", func(w http.ResponseWriter, r *http.Request) {
 		list, err := h.ListSessions(r.Context(), r.URL.Query().Get("project_id"))
 		if err == nil {
@@ -99,14 +112,16 @@ func (h *Hub) Handler() http.Handler {
 
 	mux.HandleFunc("POST /api/agy/sessions/{id}/config", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Mode  string `json:"mode"`
-			Model string `json:"model"`
-			Title string `json:"title"`
+			Mode          string `json:"mode"`
+			Model         string `json:"model"`
+			Title         string `json:"title"`
+			ThinkingDepth string `json:"thinking_depth"`
+			FastMode      *bool  `json:"fast_mode"`
 		}
 		if !decodeJSON(w, r, &body, 8192) {
 			return
 		}
-		sum, err := h.UpdateSessionConfig(r.Context(), r.PathValue("id"), body.Mode, body.Model, body.Title)
+		sum, err := h.UpdateSessionOptions(r.Context(), r.PathValue("id"), body.Mode, body.Model, body.Title, body.ThinkingDepth, body.FastMode)
 		writeJSON(w, sum, err)
 	})
 
@@ -220,22 +235,50 @@ func serveProjectFile(w http.ResponseWriter, r *http.Request, root string) {
 			writeJSON(w, nil, err)
 			return
 		}
+		relDir, _ := filepath.Rel(root, dir)
+		relDir = filepath.ToSlash(relDir)
+		if relDir == "." {
+			relDir = ""
+		}
+		gitMeta := inspectProjectGit(root)
 		type item struct {
-			Name  string `json:"name"`
-			IsDir bool   `json:"is_dir"`
-			Size  int64  `json:"size,omitempty"`
+			Name      string `json:"name"`
+			Path      string `json:"path,omitempty"`
+			IsDir     bool   `json:"is_dir"`
+			Size      int64  `json:"size,omitempty"`
+			GitStatus string `json:"git_status,omitempty"`
 		}
 		out := make([]item, 0, len(entries))
 		for _, e := range entries {
-			if e.Name() == ".git" || e.Name() == "node_modules" {
+			if e.Name() == ".git" || e.Name() == "node_modules" || e.Name() == ".frog-uploads" {
 				continue
 			}
 			var sz int64
 			if info, err := e.Info(); err == nil && !e.IsDir() {
 				sz = info.Size()
 			}
-			out = append(out, item{Name: e.Name(), IsDir: e.IsDir(), Size: sz})
+			itemRel := e.Name()
+			if relDir != "" {
+				itemRel = relDir + "/" + e.Name()
+			}
+			st := gitMeta.StatusByPath[itemRel]
+			if st == "" && e.IsDir() && len(gitMeta.StatusByPath) > 0 {
+				prefix := itemRel + "/"
+				for p, code := range gitMeta.StatusByPath {
+					if strings.HasPrefix(p, prefix) {
+						st = code
+						break
+					}
+				}
+			}
+			out = append(out, item{Name: e.Name(), Path: itemRel, IsDir: e.IsDir(), Size: sz, GitStatus: st})
 		}
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].IsDir != out[j].IsDir {
+				return out[i].IsDir
+			}
+			return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+		})
 		writeJSON(w, out, nil)
 		return
 	}
@@ -271,6 +314,88 @@ func serveProjectFile(w http.ResponseWriter, r *http.Request, root string) {
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": filepath.Base(p)}))
 	http.ServeContent(w, r, "", st.ModTime(), f)
+}
+
+type projectUploadResult struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+func handleProjectUpload(w http.ResponseWriter, r *http.Request, root string) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxProjUpload+(1<<20))
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeJSON(w, nil, errors.New("需要 multipart 上传"))
+		return
+	}
+	uploadDir := filepath.Join(root, ".frog-uploads")
+	if err := os.MkdirAll(uploadDir, 0o755); err != nil {
+		writeJSON(w, nil, fmt.Errorf("创建上传目录失败：%w", err))
+		return
+	}
+	out := make([]projectUploadResult, 0, 4)
+	committed := false
+	defer func() {
+		if !committed {
+			for _, a := range out {
+				_ = os.Remove(filepath.Join(root, filepath.FromSlash(a.Path)))
+			}
+		}
+	}()
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeJSON(w, nil, errors.New("上传未完成或超过大小限制"))
+			return
+		}
+		rawName := filepath.Base(strings.TrimSpace(part.FileName()))
+		if rawName == "" || rawName == "." || rawName == "/" {
+			_ = part.Close()
+			continue
+		}
+		if len(out) >= 16 {
+			_ = part.Close()
+			writeJSON(w, nil, errors.New("一次最多上传 16 个文件"))
+			return
+		}
+		safeName := strings.NewReplacer("/", "_", "\\", "_", "..", "_").Replace(rawName)
+		destName := fmt.Sprintf("%s_%s", newShortID("att"), safeName)
+		destPath := filepath.Join(uploadDir, destName)
+		f, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
+		if err != nil {
+			_ = part.Close()
+			writeJSON(w, nil, fmt.Errorf("保存附件失败：%w", err))
+			return
+		}
+		n, copyErr := io.Copy(f, io.LimitReader(part, maxProjUpload+1))
+		closeErr := f.Close()
+		_ = part.Close()
+		if copyErr != nil || closeErr != nil {
+			_ = os.Remove(destPath)
+			writeJSON(w, nil, errors.New("写入附件失败"))
+			return
+		}
+		if n > maxProjUpload {
+			_ = os.Remove(destPath)
+			writeJSON(w, nil, errors.New("单个附件超过 20MB 限制"))
+			return
+		}
+		out = append(out, projectUploadResult{
+			Name: rawName,
+			Path: ".frog-uploads/" + destName,
+			Size: n,
+		})
+	}
+	if len(out) == 0 {
+		writeJSON(w, nil, errors.New("请选择要上传的文件"))
+		return
+	}
+	committed = true
+	writeJSON(w, out, nil)
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {

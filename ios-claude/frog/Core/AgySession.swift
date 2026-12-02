@@ -82,13 +82,18 @@ struct AgyProject: Codable, Hashable, Identifiable {
     var path: String
     var managed: Bool
     var created_at: String?
+    var branch: String?
+    var changed_files: Int?
+    var diff_summary: String?
 }
 
 struct AgyFileEntry: Codable, Hashable, Identifiable {
     var name: String
+    var path: String?
     var is_dir: Bool
     var size: Int?
-    var id: String { name }
+    var git_status: String?
+    var id: String { path ?? name }
 }
 
 struct AgySessionSummary: Codable, Hashable, Identifiable {
@@ -100,12 +105,15 @@ struct AgySessionSummary: Codable, Hashable, Identifiable {
     var title: String
     var mode: String
     var model: String?
+    var thinking_depth: String?
+    var fast_mode: Bool?
     var busy: Bool
     var pending_permissions: Int
+    var queued_count: Int?
     var updated_at: String
 }
 
-struct AgyToolCall: Hashable, Identifiable {
+struct AgyToolCall: Codable, Hashable, Identifiable {
     var id: String
     var name: String
     var title: String
@@ -125,7 +133,7 @@ struct AgyToolCall: Hashable, Identifiable {
     }
 }
 
-struct AgyMessage: Hashable, Identifiable {
+struct AgyMessage: Codable, Hashable, Identifiable {
     var id: String
     var role: String
     var text: String
@@ -200,6 +208,8 @@ final class AgyStore {
     var loading = false
     var error: String?
 
+    @ObservationIgnored var onDidUpdate: (() -> Void)?
+
     init(server: ServerEntry) {
         self.server = server
         let saved = UserDefaults.standard.string(forKey: "agy.project.\(server.id)") ?? ""
@@ -265,18 +275,25 @@ final class AgyStore {
             async let stReq: AgyStatus = client.get("/api/agy/status")
             async let prReq: [AgyProject] = client.get("/api/agy/projects")
             let (st, projs) = try await (stReq, prReq)
-            status = st
-            projects = projs
+            if status != st { status = st }
+            if projects != projs { projects = projs }
             if !isAllProjects && !projs.contains(where: { $0.id == selectedProjectID }) {
                 selectProject(Self.allProjectsID)
             }
             let pid = isAllProjects ? Self.allProjectsID : (activeProject?.id ?? Self.allProjectsID)
-            sessions = (try? await client.get("/api/agy/sessions", query: [URLQueryItem(name: "project_id", value: pid)])) ?? []
+            if let fetchedSessions: [AgySessionSummary] = try? await client.get("/api/agy/sessions", query: [URLQueryItem(name: "project_id", value: pid)]) {
+                if sessions != fetchedSessions { sessions = fetchedSessions }
+            }
+            onDidUpdate?()
         } catch where error.isCancellation {
             loading = false
             return
         } catch {
-            self.error = error.localizedDescription
+            if case APIError.network = error, !projects.isEmpty {
+                // 断网且已有本地缓存时静默展示缓存，不弹红字遮挡列表
+            } else {
+                self.error = error.localizedDescription
+            }
         }
         loading = false
     }
@@ -290,12 +307,18 @@ final class AgyStore {
     func refreshSessions() async {
         let pid = isAllProjects ? Self.allProjectsID : (activeProject?.id ?? Self.allProjectsID)
         do {
-            sessions = try await client.get("/api/agy/sessions", query: [URLQueryItem(name: "project_id", value: pid)])
+            let fetched: [AgySessionSummary] = try await client.get("/api/agy/sessions", query: [URLQueryItem(name: "project_id", value: pid)])
+            if sessions != fetched { sessions = fetched }
             error = nil
+            onDidUpdate?()
         } catch where error.isCancellation {
             return
         } catch {
-            self.error = error.localizedDescription
+            if case APIError.network = error, !sessions.isEmpty {
+                // 保持本地缓存列表
+            } else {
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -320,8 +343,8 @@ final class AgyStore {
         await refreshSessions()
     }
 
-    func createSession(mode: String = "", model: String = "", agent: String = "") async throws -> AgySessionSummary {
-        guard let pid = defaultTargetProject?.id else {
+    func createSession(projectID: String? = nil, mode: String = "", model: String = "", agent: String = "") async throws -> AgySessionSummary {
+        guard let pid = (projectID?.isEmpty == false ? projectID : nil) ?? defaultTargetProject?.id else {
             throw APIError.invalid("请先创建或选择一个项目文件夹")
         }
         let targetAgent = agent.isEmpty ? activeAgentID : agent
@@ -336,18 +359,42 @@ final class AgyStore {
             title: s["title"].str.isEmpty ? "新对话" : s["title"].str,
             mode: s["mode"].str.isEmpty ? "auto" : s["mode"].str,
             model: s["model"].string,
+            thinking_depth: s["thinking_depth"].string,
+            fast_mode: s["fast_mode"].bool,
             busy: s["busy"].bool,
             pending_permissions: Int(s["pending_permissions"].double ?? 0),
+            queued_count: Int(s["queued_count"].double ?? 0),
             updated_at: s["updated_at"].str
         )
         sessions.removeAll { $0.id == summary.id }
         sessions.insert(summary, at: 0)
+        onDidUpdate?()
         return summary
     }
 
     func deleteSession(_ id: String) async throws {
         try await client.post("/api/agy/sessions/\(id)", method: "DELETE")
         sessions.removeAll { $0.id == id }
+        LocalCacheStore.shared.deleteAgyChat(serverID: server.id, sessionID: id)
+        onDidUpdate?()
+    }
+
+    func loadFiles(projectID: String, dir: String = "") async throws -> [AgyFileEntry] {
+        var q: [URLQueryItem] = []
+        if !dir.isEmpty { q.append(URLQueryItem(name: "dir", value: dir)) }
+        return try await client.get("/api/agy/projects/\(projectID)/files", query: q)
+    }
+
+    func fileData(projectID: String, path: String) async throws -> Data {
+        try await client.data("/api/agy/projects/\(projectID)/files", query: [URLQueryItem(name: "path", value: path)])
+    }
+
+    func uploadProjectFile(projectID: String, file: URL) async throws -> Attachment {
+        try await client.upload("/api/agy/projects/\(projectID)/uploads", file: file)
+    }
+
+    func uploadProjectData(projectID: String, name: String, data: Data) async throws -> Attachment {
+        try await client.upload("/api/agy/projects/\(projectID)/uploads", name: name, data: data)
     }
 }
 
@@ -361,9 +408,13 @@ final class AgyChatSession {
     let projectID: String
 
     var title: String
+    var agentID = "agy"
+    var agentName = ""
     var cwd = ""
     var mode = "auto"
     var model = ""
+    var thinkingDepth = "medium"
+    var fastMode = false
     var busy = false
     var ready = false
     var connected = false
@@ -391,6 +442,47 @@ final class AgyChatSession {
         self.sessionID = sessionID
         self.projectID = projectID
         self.title = initialTitle
+        // Local-First：立即恢复上次本地缓存的 Coding 对话记录与模型配置，点进即看
+        if let snap = LocalCacheStore.shared.loadAgyChat(serverID: server.id, sessionID: sessionID) {
+            if !snap.title.isEmpty { self.title = snap.title }
+            if !snap.agentID.isEmpty { self.agentID = snap.agentID }
+            self.agentName = snap.agentName
+            self.cwd = snap.cwd
+            if !snap.mode.isEmpty { self.mode = snap.mode }
+            self.model = snap.model
+            if !snap.thinkingDepth.isEmpty { self.thinkingDepth = snap.thinkingDepth }
+            self.fastMode = snap.fastMode
+            self.messages = snap.messages
+            self.modes = snap.modes
+            self.models = snap.models
+            self.commands = snap.commands
+            self.usedTokens = snap.usedTokens
+            self.maxTokens = snap.maxTokens
+            self.draft = snap.draft
+            self.ready = true
+        }
+    }
+
+    func persistSnapshot() {
+        let snap = AgyChatSnapshot(
+            title: title,
+            agentID: agentID,
+            agentName: agentName,
+            cwd: cwd,
+            mode: mode,
+            model: model,
+            thinkingDepth: thinkingDepth,
+            fastMode: fastMode,
+            messages: messages,
+            modes: modes,
+            models: models,
+            commands: commands,
+            usedTokens: usedTokens,
+            maxTokens: maxTokens,
+            draft: draft,
+            savedAt: Date()
+        )
+        LocalCacheStore.shared.saveAgyChat(snap, serverID: server.id, sessionID: sessionID)
     }
 
     var client: ServerClient { server.client }
@@ -418,6 +510,7 @@ final class AgyChatSession {
     }
 
     func stop() {
+        persistSnapshot()
         streamTask?.cancel()
         streamTask = nil
         connected = false
@@ -468,9 +561,13 @@ final class AgyChatSession {
             connected = true
             let s = d["session"]
             if !s["title"].str.isEmpty { title = s["title"].str }
+            if !s["agent"].str.isEmpty { agentID = s["agent"].str }
+            if !s["agent_name"].str.isEmpty { agentName = s["agent_name"].str }
             cwd = s["cwd"].str
             if !s["mode"].str.isEmpty { mode = s["mode"].str }
             model = s["model"].str
+            if !s["thinking_depth"].str.isEmpty { thinkingDepth = s["thinking_depth"].str }
+            fastMode = s["fast_mode"].bool
             busy = s["busy"].bool
             messages = d["messages"].array.map(AgyMessage.init)
             permissions = d["permissions"].array.map(AgyPermission.init)
@@ -488,6 +585,7 @@ final class AgyChatSession {
             if !mls.isEmpty { models = mls }
             let cmds = d["commands"].array.map { AgyCommandOption(name: $0["name"].str, description: $0["description"].string, input_hint: $0["input_hint"].string) }
             if !cmds.isEmpty { commands = cmds }
+            persistSnapshot()
 
         case "queue.update":
             queue = d.array.map(AgyQueuedPrompt.init)
@@ -503,6 +601,7 @@ final class AgyChatSession {
             if m.role == "assistant" {
                 streaming = ""; thinking = ""; thinkStart = 0; thinkEnd = 0; liveTools = []
             }
+            persistSnapshot()
 
         case "thinking.delta":
             if thinkStart == 0 { thinkStart = Stamp.now }
@@ -537,14 +636,20 @@ final class AgyChatSession {
         case "session.meta":
             let s = d["session"]
             if !s["title"].str.isEmpty { title = s["title"].str }
+            if !s["agent"].str.isEmpty { agentID = s["agent"].str }
+            if !s["agent_name"].str.isEmpty { agentName = s["agent_name"].str }
             if !s["mode"].str.isEmpty { mode = s["mode"].str }
             if !s["model"].str.isEmpty { model = s["model"].str }
+            if !s["thinking_depth"].str.isEmpty { thinkingDepth = s["thinking_depth"].str }
+            if !s["fast_mode"].isNull { fastMode = s["fast_mode"].bool }
             if let u = d["used_tokens"].double, u > 0 { usedTokens = Int(u) }
             if let mx = d["max_tokens"].double, mx > 0 { maxTokens = Int(mx) }
+            persistSnapshot()
 
         case "turn.done":
             busy = d["busy"].bool
             streaming = ""; thinking = ""; thinkStart = 0; thinkEnd = 0; liveTools = []
+            persistSnapshot()
 
         default:
             break
@@ -577,13 +682,36 @@ final class AgyChatSession {
         try await client.post("/api/agy/sessions/\(sid)/permissions/\(pid)", body: ["option_id": optionID])
     }
 
-    func setConfig(mode: String? = nil, model: String? = nil) async throws {
+    func setConfig(
+        mode: String? = nil,
+        model: String? = nil,
+        title: String? = nil,
+        thinkingDepth: String? = nil,
+        fastMode: Bool? = nil
+    ) async throws {
         let sid = sessionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionID
         var body: [String: Any] = [:]
         if let mode { body["mode"] = mode }
         if let model { body["model"] = model }
+        if let title { body["title"] = title }
+        if let thinkingDepth { body["thinking_depth"] = thinkingDepth }
+        if let fastMode { body["fast_mode"] = fastMode }
         let out = try await client.post("/api/agy/sessions/\(sid)/config", body: body)
         if !out["mode"].str.isEmpty { self.mode = out["mode"].str }
         if !out["model"].str.isEmpty { self.model = out["model"].str }
+        if !out["title"].str.isEmpty { self.title = out["title"].str }
+        if !out["thinking_depth"].str.isEmpty { self.thinkingDepth = out["thinking_depth"].str }
+        if !out["fast_mode"].isNull { self.fastMode = out["fast_mode"].bool }
+        persistSnapshot()
+    }
+
+    func uploadProjectFile(_ file: URL) async throws -> Attachment {
+        guard !projectID.isEmpty else { throw APIError.invalid("当前对话未绑定项目目录") }
+        return try await client.upload("/api/agy/projects/\(projectID)/uploads", file: file)
+    }
+
+    func uploadProjectData(name: String, data: Data) async throws -> Attachment {
+        guard !projectID.isEmpty else { throw APIError.invalid("当前对话未绑定项目目录") }
+        return try await client.upload("/api/agy/projects/\(projectID)/uploads", name: name, data: data)
     }
 }

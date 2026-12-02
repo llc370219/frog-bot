@@ -94,21 +94,15 @@ struct CLIAuthView: View {
                             selectedCLI = item
                         } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "terminal.fill")
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(item.logged_in ? Theme.ok : (item.installed ? Theme.accent : Theme.fg4))
-                                    .frame(width: 32, height: 32)
-                                    .background(
-                                        (item.logged_in ? Theme.ok : Theme.accent).opacity(0.12),
-                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    )
+                                AgentIcon(id: item.id, size: 32)
+                                    .opacity(item.installed ? 1 : 0.45)
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack(spacing: 6) {
                                         Text(item.name)
                                             .font(.system(size: 15.5, weight: .semibold))
                                             .foregroundStyle(Theme.fg)
                                         if item.logged_in {
-                                            Chip(text: "已登录", tint: Theme.ok, fill: Theme.ok.opacity(0.14))
+                                            Chip(text: "已登录", tint: Theme.statusOnline, fill: Theme.statusOnline.opacity(0.14))
                                         } else if item.installed {
                                             Chip(text: "未登录", tint: Theme.warn, fill: Theme.warnSoft)
                                         } else {

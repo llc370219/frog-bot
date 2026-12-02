@@ -19,20 +19,37 @@ import (
 
 const (
 	e2eeHKDFSalt = "frog-e2ee-v1"
+
+	// RoutePriorityRelay 表示默认优先走公网中继，次选局域网直连。
+	RoutePriorityRelay = "relay"
+	// RoutePriorityLAN 表示优先探测局域网/直连地址，失败再回退公网中继。
+	RoutePriorityLAN = "lan"
 )
+
+// NormalizeRoutePriority normalizes route preference to "relay" (default) or "lan".
+func NormalizeRoutePriority(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case RoutePriorityLAN, "direct":
+		return RoutePriorityLAN
+	default:
+		return RoutePriorityRelay
+	}
+}
 
 // E2EEClientOptions holds parsed fields from a `froge2ee://` pairing URI.
 // Format:
-//   froge2ee://<peer_id>:<psk_b64url>@<host_id>?relay=<wss_url>&pub=<host_x25519_pub_b64url>[&lan=<ip:port>][&rt=<relay_token>]#<server_name>
+//
+//	froge2ee://<peer_id>:<psk_b64url>@<host_id>?relay=<wss_url>&pub=<host_x25519_pub_b64url>[&lan=<ip:port>][&rt=<relay_token>][&route=relay|lan]#<server_name>
 type E2EEClientOptions struct {
-	PeerIDHex    string
-	PeerPSKHex   string
-	HostID       string
-	ServerPubB64 string
-	RelayURL     string
-	RelayToken   string
-	LANAddr      string
-	ServerName   string
+	PeerIDHex     string
+	PeerPSKHex    string
+	HostID        string
+	ServerPubB64  string
+	RelayURL      string
+	RelayToken    string
+	LANAddr       string
+	RoutePriority string // "relay" (default: public relay primary, LAN secondary) | "lan"
+	ServerName    string
 }
 
 // BuildE2EEURI constructs a compact QR-friendly `froge2ee://` URI.
@@ -53,6 +70,11 @@ func BuildE2EEURI(opts E2EEClientOptions) string {
 	}
 	if rt := strings.TrimSpace(opts.RelayToken); rt != "" {
 		q.Set("rt", rt)
+	}
+	if rp := strings.ToLower(strings.TrimSpace(opts.RoutePriority)); rp == RoutePriorityRelay || rp == RoutePriorityLAN {
+		if opts.RelayURL != "" && opts.LANAddr != "" {
+			q.Set("route", rp)
+		}
 	}
 	u := &url.URL{
 		Scheme:   "froge2ee",
@@ -106,47 +128,54 @@ func ParseE2EEURI(raw string) (E2EEClientOptions, error) {
 	}
 	relayURL := strings.TrimSpace(u.Query().Get("relay"))
 	lanAddr := strings.TrimSpace(u.Query().Get("lan"))
+	if lanAddr == "" {
+		lanAddr = strings.TrimSpace(u.Query().Get("direct"))
+	}
 	if relayURL == "" && lanAddr == "" {
 		return E2EEClientOptions{}, errors.New("E2EE 链接缺少中继或局域网地址")
 	}
+	routePriority := NormalizeRoutePriority(u.Query().Get("route"))
 	name := strings.TrimSpace(u.Fragment)
 	if dec, err := url.PathUnescape(name); err == nil && dec != "" {
 		name = dec
 	}
 	return E2EEClientOptions{
-		PeerIDHex:    peerID,
-		PeerPSKHex:   pskHex,
-		HostID:       hostID,
-		ServerPubB64: base64.RawURLEncoding.EncodeToString(pubBytes),
-		RelayURL:     relayURL,
-		RelayToken:   strings.TrimSpace(u.Query().Get("rt")),
-		LANAddr:      lanAddr,
-		ServerName:   name,
+		PeerIDHex:     peerID,
+		PeerPSKHex:    pskHex,
+		HostID:        hostID,
+		ServerPubB64:  base64.RawURLEncoding.EncodeToString(pubBytes),
+		RelayURL:      relayURL,
+		RelayToken:    strings.TrimSpace(u.Query().Get("rt")),
+		LANAddr:       lanAddr,
+		RoutePriority: routePriority,
+		ServerName:    name,
 	}, nil
 }
 
 // E2EEEnvelope is the ONLY JSON structure visible to the Blind Relay (Cloudflare Worker / VPS).
 // All inner HTTP requests, headers, SSE streams, and payloads are AES-256-GCM encrypted in Ciphertext.
 type E2EEEnvelope struct {
-	To         string `json:"to"`           // "host" or "client:<peer_id>"
-	From       string `json:"from"`         // "client:<peer_id>" or "host"
-	EphPub     string `json:"ep"`           // 32-byte ephemeral X25519 pubkey (base64url raw) for forward secrecy
-	Nonce      string `json:"n"`            // 12-byte AES-GCM nonce (base64url raw)
-	Ciphertext string `json:"c"`            // AES-256-GCM ciphertext+tag (base64url raw)
+	To         string `json:"to"`            // "host" or "client:<peer_id>"
+	From       string `json:"from"`          // "client:<peer_id>" or "host"
+	EphPub     string `json:"ep"`            // 32-byte ephemeral X25519 pubkey (base64url raw) for forward secrecy
+	Nonce      string `json:"n"`             // 12-byte AES-GCM nonce (base64url raw)
+	Ciphertext string `json:"c"`             // AES-256-GCM ciphertext+tag (base64url raw)
 	Err        string `json:"err,omitempty"` // relay-level error e.g. "host_offline"
 }
 
 // E2EEInnerFrame is the plaintext JSON multiplexed inside E2EEEnvelope.Ciphertext.
 type E2EEInnerFrame struct {
-	Type    string            `json:"t"`           // "req" | "resp" | "chunk" | "end" | "cancel" | "ping" | "pong"
-	Stream  string            `json:"s,omitempty"` // unique per-request stream ID
-	Method  string            `json:"m,omitempty"`
-	Path    string            `json:"p,omitempty"`
-	Headers map[string]string `json:"h,omitempty"`
-	Status  int               `json:"st,omitempty"`
-	BodyB64 string            `json:"b,omitempty"`
-	EOF     bool              `json:"eof,omitempty"`
-	Error   string            `json:"err,omitempty"`
+	Type      string            `json:"t"`            // "req" | "resp" | "chunk" | "end" | "cancel" | "ping" | "pong" | "ws_open" | "ws_opened" | "ws_msg" | "ws_close"
+	Stream    string            `json:"s,omitempty"`  // unique per-request or per-WS stream ID
+	Method    string            `json:"m,omitempty"`
+	Path      string            `json:"p,omitempty"`
+	Headers   map[string]string `json:"h,omitempty"`
+	Status    int               `json:"st,omitempty"`
+	BodyB64   string            `json:"b,omitempty"`
+	Opcode    string            `json:"op,omitempty"` // for ws_msg: "text" (default) | "binary"
+	Timestamp int64             `json:"ts,omitempty"` // optional unix seconds for anti-replay freshness
+	EOF       bool              `json:"eof,omitempty"`
+	Error     string            `json:"err,omitempty"`
 }
 
 // DeriveE2EESessionKey computes the shared 32-byte AES-256-GCM key identically across

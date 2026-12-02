@@ -208,3 +208,45 @@ func TestRenderFrogBannerColorAndPlain(t *testing.T) {
 		t.Fatalf("expected plain half-block pixel frog without ANSI codes")
 	}
 }
+
+func TestCLIDIYDirectAndRelayConfig(t *testing.T) {
+	in := remote.SaveInput{Mode: remote.ModeE2EE, E2EELANListen: ":8089"}
+
+	// 1. Bare public IP VPS direct mode (no domain, no VPN)
+	if err := mutateRemoteSaveInput(&in, "direct", "203.0.113.5:9000"); err != nil {
+		t.Fatalf("direct bare-IP: %v", err)
+	}
+	if in.Mode != remote.ModeE2EE || in.E2EERelayURL != remote.E2EERelayOffSentinel || in.PublicHost != "203.0.113.5" || in.E2EELANListen != ":9000" {
+		t.Fatalf("unexpected bare-IP config: %+v", in)
+	}
+
+	// 2. Own domain WSS direct mode (auto appends /api/v2/e2ee/ws)
+	if err := mutateRemoteSaveInput(&in, "direct", "https://bot.example.com"); err != nil {
+		t.Fatalf("direct domain: %v", err)
+	}
+	if in.E2EERelayURL != "wss://bot.example.com/api/v2/e2ee/ws" || in.E2EERoutePriority != remote.RoutePriorityRelay {
+		t.Fatalf("unexpected domain direct config: %+v", in)
+	}
+
+	// 3. Reset back to default (official relay primary + LAN secondary)
+	if err := mutateRemoteSaveInput(&in, "direct", "default"); err != nil {
+		t.Fatalf("direct default: %v", err)
+	}
+	if in.E2EERelayURL != "" || in.PublicHost != "" || in.E2EERoutePriority != remote.RoutePriorityRelay {
+		t.Fatalf("unexpected default reset config: %+v", in)
+	}
+
+	// 4. Custom relay + token + route priority
+	if err := mutateRemoteSaveInput(&in, "relay", "wss://relay.mydomain.com/ws"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mutateRemoteSaveInput(&in, "relay-token", "my-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mutateRemoteSaveInput(&in, "route", "lan"); err != nil {
+		t.Fatal(err)
+	}
+	if in.E2EERelayURL != "wss://relay.mydomain.com/ws" || in.E2EERelayToken != "my-secret" || in.E2EERoutePriority != remote.RoutePriorityLAN {
+		t.Fatalf("unexpected custom relay config: %+v", in)
+	}
+}

@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -128,6 +130,8 @@ type FrogLinkMesh struct {
 	tunnels     map[string]*peerTunnel
 	pendingRPC  map[string]chan json.RawMessage
 	cancelConns []context.CancelFunc
+	autoCtx     context.Context
+	autoLoops   map[string]context.CancelFunc
 	wg          sync.WaitGroup
 }
 
@@ -152,6 +156,7 @@ func OpenMesh(hostDir, nodeName, networkTag, publicURL string) (*FrogLinkMesh, e
 		live:         make(map[string]PeerLiveStatus),
 		tunnels:      make(map[string]*peerTunnel),
 		pendingRPC:   make(map[string]chan json.RawMessage),
+		autoLoops:    make(map[string]context.CancelFunc),
 	}
 	_ = m.loadTopology()
 	return m, nil
@@ -161,6 +166,10 @@ func (m *FrogLinkMesh) Close() {
 	m.mu.Lock()
 	for _, c := range m.cancelConns {
 		c()
+	}
+	for k, c := range m.autoLoops {
+		c()
+		delete(m.autoLoops, k)
 	}
 	for _, t := range m.tunnels {
 		_ = t.ws.Close()
@@ -303,9 +312,231 @@ func (m *FrogLinkMesh) AddPeer(peer PeerRecord) error {
 		return errors.New("无效的对端 node_id")
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.peers[peer.NodeID] = peer
-	return m.saveTopologyLocked()
+	err := m.saveTopologyLocked()
+	autoCtx := m.autoCtx
+	m.mu.Unlock()
+	if err == nil && autoCtx != nil && strings.TrimSpace(peer.PublicURL) != "" {
+		m.ensureAutoConnectPeer(autoCtx, peer)
+	}
+	return err
+}
+
+// RemovePeer revokes a paired peer node, tears down its active tunnel, and persists topology.json.
+func (m *FrogLinkMesh) RemovePeer(nodeID string) error {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return errors.New("缺少 node_id")
+	}
+	m.mu.Lock()
+	if _, exists := m.peers[nodeID]; !exists {
+		m.mu.Unlock()
+		return fmt.Errorf("节点 %s 不存在", nodeID)
+	}
+	delete(m.peers, nodeID)
+	delete(m.live, nodeID)
+	if cancel := m.autoLoops[nodeID]; cancel != nil {
+		cancel()
+		delete(m.autoLoops, nodeID)
+	}
+	if t := m.tunnels[nodeID]; t != nil {
+		_ = t.ws.Close()
+		delete(m.tunnels, nodeID)
+	}
+	err := m.saveTopologyLocked()
+	m.mu.Unlock()
+	return err
+}
+
+// UpdateNodeMeta updates this node's display metadata (name, network tag, public URL) at runtime.
+func (m *FrogLinkMesh) UpdateNodeMeta(name, networkTag, publicURL string) {
+	m.mu.Lock()
+	if strings.TrimSpace(name) != "" {
+		m.NodeName = strings.TrimSpace(name)
+	}
+	m.NetworkTag = strings.TrimSpace(networkTag)
+	m.PublicURL = strings.TrimRight(strings.TrimSpace(publicURL), "/")
+	m.mu.Unlock()
+}
+
+// JoinPeer redeems a remote node's pairing code over HTTP POST /api/v2/mesh/pair-accept,
+// saves mutual Ed25519+X25519 trust, and launches an outbound tunnel if AutoConnect is active.
+func (m *FrogLinkMesh) JoinPeer(ctx context.Context, remoteURL, code string) (PeerRecord, error) {
+	base := strings.TrimRight(strings.TrimSpace(remoteURL), "/")
+	if base == "" {
+		return PeerRecord{}, errors.New("缺少对端节点地址")
+	}
+	if !strings.Contains(base, "://") {
+		base = "https://" + base
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return PeerRecord{}, errors.New("对端节点地址无效")
+	}
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return PeerRecord{}, errors.New("缺少配对码")
+	}
+	acceptReq := m.BuildPairAcceptRequest(code)
+	body, err := json.Marshal(acceptReq)
+	if err != nil {
+		return PeerRecord{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v2/mesh/pair-accept", bytes.NewReader(body))
+	if err != nil {
+		return PeerRecord{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := m.HTTPClient.Do(req)
+	if err != nil {
+		return PeerRecord{}, fmt.Errorf("连接对端节点失败: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return PeerRecord{}, err
+	}
+	if resp.StatusCode >= 300 {
+		var er struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &er) == nil && er.Error != "" {
+			return PeerRecord{}, errors.New(er.Error)
+		}
+		return PeerRecord{}, fmt.Errorf("对端拒绝配对 (HTTP %d)", resp.StatusCode)
+	}
+	var peer PeerRecord
+	if err := json.Unmarshal(raw, &peer); err != nil {
+		return PeerRecord{}, fmt.Errorf("解析对端节点信息失败: %w", err)
+	}
+	if peer.NodeID == "" || peer.Ed25519Pub == "" || peer.X25519Pub == "" {
+		return PeerRecord{}, errors.New("对端返回了不完整的节点身份信息")
+	}
+	if strings.TrimSpace(peer.PublicURL) == "" {
+		peer.PublicURL = base
+	}
+	if err := m.AddPeer(peer); err != nil {
+		return PeerRecord{}, err
+	}
+	return peer, nil
+}
+
+// StartAutoConnect launches persistent background reconnect loops to all paired peers
+// that expose a PublicURL, so NAT/home nodes automatically maintain FrogLink Mesh tunnels.
+func (m *FrogLinkMesh) StartAutoConnect(ctx context.Context) {
+	m.mu.Lock()
+	m.autoCtx = ctx
+	peers := make([]PeerRecord, 0, len(m.peers))
+	for _, p := range m.peers {
+		if strings.TrimSpace(p.PublicURL) != "" {
+			peers = append(peers, p)
+		}
+	}
+	m.mu.Unlock()
+	for _, p := range peers {
+		m.ensureAutoConnectPeer(ctx, p)
+	}
+}
+
+func (m *FrogLinkMesh) ensureAutoConnectPeer(parentCtx context.Context, peer PeerRecord) {
+	wsURL := meshTunnelWSURL(peer.PublicURL)
+	if wsURL == "" {
+		return
+	}
+	m.mu.Lock()
+	if old := m.autoLoops[peer.NodeID]; old != nil {
+		old()
+	}
+	lctx, cancel := context.WithCancel(parentCtx)
+	m.autoLoops[peer.NodeID] = cancel
+	m.mu.Unlock()
+
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		backoff := 2 * time.Second
+		for lctx.Err() == nil {
+			err := m.runRelaySession(lctx, peer.NodeID, wsURL)
+			if lctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				backoff = 2 * time.Second
+			}
+			select {
+			case <-time.After(backoff):
+				if backoff < 30*time.Second {
+					backoff *= 2
+				}
+			case <-lctx.Done():
+				return
+			}
+		}
+	}()
+}
+
+func meshTunnelWSURL(publicURL string) string {
+	raw := strings.TrimRight(strings.TrimSpace(publicURL), "/")
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "https://") {
+		raw = "wss://" + strings.TrimPrefix(raw, "https://")
+	} else if strings.HasPrefix(raw, "http://") {
+		raw = "ws://" + strings.TrimPrefix(raw, "http://")
+	} else if !strings.Contains(raw, "://") {
+		raw = "wss://" + raw
+	}
+	return raw + "/api/v2/mesh/tunnel"
+}
+
+func (m *FrogLinkMesh) runRelaySession(ctx context.Context, relayPeerNodeID, wsURL string) error {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	hdr := http.Header{}
+	hdr.Set("X-Frog-Node", m.Identity.NodeID)
+	hdr.Set("X-Frog-TS", ts)
+	hdr.Set("X-Frog-Sig", m.Identity.Sign([]byte("tunnel|"+m.Identity.NodeID+"|"+ts)))
+
+	d := m.Dialer
+	if d == nil {
+		d = websocket.DefaultDialer
+	}
+	dctx, dcancel := context.WithTimeout(ctx, 12*time.Second)
+	ws, _, err := d.DialContext(dctx, wsURL, hdr)
+	dcancel()
+	if err != nil {
+		return err
+	}
+	pt := &peerTunnel{nodeID: relayPeerNodeID, ws: ws}
+	m.registerTunnel(relayPeerNodeID, pt)
+	defer func() {
+		m.unregisterTunnel(relayPeerNodeID, pt)
+		_ = ws.Close()
+	}()
+
+	_ = pt.send(TunnelFrame{Type: "heartbeat", Heartbeat: m.buildHeartbeat()})
+
+	hbCtx, hbCancel := context.WithCancel(ctx)
+	defer hbCancel()
+	go func() {
+		tk := time.NewTicker(60 * time.Second)
+		defer tk.Stop()
+		for {
+			select {
+			case <-hbCtx.Done():
+				_ = ws.Close()
+				return
+			case <-tk.C:
+				if err := pt.send(TunnelFrame{Type: "heartbeat", Heartbeat: m.buildHeartbeat()}); err != nil {
+					_ = ws.Close()
+					return
+				}
+			}
+		}
+	}()
+
+	m.readTunnelLoop(hbCtx, relayPeerNodeID, pt)
+	return nil
 }
 
 // Peers returns all statically paired peer nodes.

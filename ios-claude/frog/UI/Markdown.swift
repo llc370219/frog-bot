@@ -165,10 +165,18 @@ extension Markdown {
 struct AssistantBubbles: View {
     let text: String
     var streaming = false
+    var onLongPressBubble: ((String, CGRect) -> Void)? = nil
 
     private enum Piece: Hashable {
         case sentence(String)
         case block(MDBlock)
+
+        var plainText: String {
+            switch self {
+            case .sentence(let s): return s
+            case .block(let b): return AssistantBubbles.source(b)
+            }
+        }
     }
 
     private var pieces: [Piece] {
@@ -186,15 +194,16 @@ struct AssistantBubbles: View {
 
     var body: some View {
         let list = pieces
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             if list.isEmpty && streaming {
-                bubble(last: true) { TypingDots(size: 6).padding(.vertical, 4) }
+                bubble(first: true, last: true, copyText: nil) { TypingDots(size: 6).padding(.vertical, 4) }
             }
             ForEach(Array(list.enumerated()), id: \.offset) { i, piece in
+                let first = i == 0
                 let last = i == list.count - 1
                 switch piece {
                 case .sentence(let s):
-                    bubble(last: last) {
+                    bubble(first: first, last: last, copyText: streaming ? nil : s) {
                         inline(s, caret: streaming && last)
                             .font(.system(size: 16))
                             .foregroundStyle(Theme.fg)
@@ -205,7 +214,7 @@ struct AssistantBubbles: View {
                     if case .code(let lang, let code) = b {
                         CodeBlock(lang: lang, code: code).frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        bubble(last: last) {
+                        bubble(first: first, last: last, copyText: streaming ? nil : piece.plainText) {
                             MarkdownView(text: Self.source(b), streaming: streaming && last, fontSize: 16)
                         }
                     }
@@ -220,17 +229,18 @@ struct AssistantBubbles: View {
         return t
     }
 
-    private func bubble<C: View>(last: Bool, @ViewBuilder _ content: () -> C) -> some View {
-        content()
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Theme.bubble, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: last ? 5 : 18,
-                                                                   bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous))
-            .frame(maxWidth: 560, alignment: .leading)
+    private func bubble<C: View>(first: Bool, last: Bool, copyText: String?, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        InteractiveAssistantBubble(
+            first: first,
+            last: last,
+            copyText: copyText,
+            onLongPress: onLongPressBubble,
+            content: content
+        )
     }
 
     /// 把一个块还原成 Markdown 文本，交给 MarkdownView 显示
-    private static func source(_ b: MDBlock) -> String {
+    fileprivate nonisolated static func source(_ b: MDBlock) -> String {
         switch b {
         case .paragraph(let s): return s
         case .heading(let l, let s): return String(repeating: "#", count: l) + " " + s
@@ -240,6 +250,46 @@ struct AssistantBubbles: View {
         case .quote(let s): return s.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
         case .rule: return "---"
         }
+    }
+}
+
+private struct InteractiveAssistantBubble<Content: View>: View {
+    let first: Bool
+    let last: Bool
+    let copyText: String?
+    var onLongPress: ((String, CGRect) -> Void)?
+    @ViewBuilder var content: () -> Content
+
+    @State private var frameInRoot: CGRect = .zero
+
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: first ? 20 : 12,
+            bottomLeadingRadius: last ? 6 : 20,
+            bottomTrailingRadius: 20,
+            topTrailingRadius: 20,
+            style: .continuous
+        )
+    }
+
+    var body: some View {
+        content()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.dynamic(0xf2f2f5, 0x242427), in: shape)
+            .overlay(shape.strokeBorder(Theme.line, lineWidth: 0.5))
+            .frame(maxWidth: 560, alignment: .leading)
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named("chatRoot"))
+            } action: { rect in
+                frameInRoot = rect
+            }
+            .contentShape(shape)
+            .onLongPressGesture(minimumDuration: 0.34) {
+                guard let copyText, !copyText.isEmpty, let onLongPress else { return }
+                Haptics.tap()
+                onLongPress(copyText, frameInRoot)
+            }
     }
 }
 

@@ -150,7 +150,7 @@ export default function RemoteSettings({
     } catch { /* ignore */ }
   };
 
-  const defaultRelayDisplay = status?.default_relay_url || 'wss://relay.632219.xyz/ws';
+  const defaultRelayDisplay = status?.default_relay_url || 'wss://relay.632219.xyz:63221/ws';
   const isEnabled = status != null && status.mode !== 'off';
   const isFullyOnline = Boolean(
     status?.ready && (

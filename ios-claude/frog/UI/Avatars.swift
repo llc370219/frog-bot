@@ -20,11 +20,13 @@ enum BundledImage {
     }
 }
 
-/// Bot 头像：和网页版同一套 224 张线条涂鸦。
+/// Bot 头像：和网页版同一套 224 张线条涂鸦。浅色背景直接融于画布且无外圈描边；深色背景保留浅色圆形底保证线条清晰。
 struct BotAvatar: View {
-    let client: ServerClient
+    @Environment(\.colorScheme) private var colorScheme
+    let client: ServerClient?
     let profile: BotProfile
     var size: CGFloat = 32
+    var forceCircleBacking: Bool = false
 
     private static let count = 224
 
@@ -42,65 +44,97 @@ struct BotAvatar: View {
 
     var body: some View {
         let file = Self.file(profile)
+        let isDark = (colorScheme == .dark)
+        let hasBundled = BundledImage.named("bot-avatars/" + file) != nil
+        let needsBacking = isDark || forceCircleBacking
+        let circleFill: Color = needsBacking
+            ? Color(uiColor: UIColor(hex: isDark ? 0xededf0 : 0xffffff))
+            : (hasBundled || client != nil ? .clear : Theme.s2)
+
         Group {
             if let img = BundledImage.named("bot-avatars/" + file) {
                 Image(uiImage: img)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-            } else {
+                    .blendMode(.multiply)
+            } else if let client {
                 RemoteImage(client: client, path: "/assets/bot-avatars/" + file) {
-                    Text(String(profile.name.prefix(1)))
-                        .font(.system(size: size * 0.45, weight: .semibold))
-                        .foregroundStyle(Color.black.opacity(0.55))
+                    initialFallback
                 }
+                .blendMode(.multiply)
+            } else {
+                initialFallback
             }
         }
-        .padding(size * 0.08)
+        .padding(needsBacking ? size * 0.06 : size * 0.02)
         .frame(width: size, height: size)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: size * 0.34, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: size * 0.34, style: .continuous)
-                .strokeBorder(Theme.line, lineWidth: 0.75)
-        )
+        .background(circleFill, in: Circle())
+        .clipShape(Circle())
+    }
+
+    private var initialFallback: some View {
+        Text(String(profile.name.prefix(1)))
+            .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
+            .foregroundStyle(Color.black.opacity(0.6))
     }
 }
 
 /// 内置 Frog Agent 的头像（网页版用的 avatar-003）
 struct FrogAgentAvatar: View {
+    @Environment(\.colorScheme) private var colorScheme
     var size: CGFloat = 28
 
     var body: some View {
+        let isDark = (colorScheme == .dark)
         Group {
             if let img = BundledImage.named("bot-avatars/avatar-003.webp") {
-                Image(uiImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                Image(uiImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .blendMode(.multiply)
             } else {
                 Image(systemName: "sparkles").foregroundStyle(Theme.accent)
             }
         }
-        .padding(size * 0.08)
+        .padding(isDark ? size * 0.06 : size * 0.02)
         .frame(width: size, height: size)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+        .background(isDark ? Color(uiColor: UIColor(hex: 0xededf0)) : Color.clear, in: Circle())
+        .clipShape(Circle())
     }
 }
 
-/// Agent CLI 的图标（codex / claude；其他的没有位图就用终端图标）
+/// Agent CLI 的官方 Logo 图标（antigravity / claude / codex / gemini / opencode / grok / pi）
 struct AgentIcon: View {
     let id: String
-    var client: ServerClient?
+    var client: ServerClient? = nil
     var size: CGFloat = 28
 
-    private var file: String { ["codex": "codex.png", "claude": "claude.png"][id] ?? "\(id).png" }
+    private var file: String {
+        switch id.lowercased() {
+        case "agy", "antigravity": return "agy.png"
+        case "claude", "claude-code": return "claude.png"
+        case "codex", "openai": return "codex.png"
+        case "gemini", "gemini-cli": return "gemini.png"
+        case "opencode": return "opencode.png"
+        case "grok", "grok-cli": return "grok.png"
+        case "pi": return "pi.png"
+        default: return "\(id.lowercased()).png"
+        }
+    }
 
     var body: some View {
         Group {
             if let img = BundledImage.named("agent-icons/" + file) {
-                Image(uiImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                Image(uiImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
             } else {
                 Image(systemName: "terminal")
-                    .font(.system(size: size * 0.5))
-                    .foregroundStyle(Theme.fg3)
+                    .font(.system(size: size * 0.48, weight: .medium))
+                    .foregroundStyle(Theme.fg2)
                     .frame(width: size, height: size)
                     .background(Theme.s2)
             }

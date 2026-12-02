@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>扫描电脑端生成的配对二维码，一键加密连接到你的 frog 主机。</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>使用面容 ID 保护和解锁本机保存的 SSH 私钥。</string>
 	<!-- 很多 frog 服务器用 http://IP:端口 访问，所以允许明文 HTTP；App 会在界面上标出这种连接不加密。 -->
 	<key>NSAppTransportSecurity</key>
 	<dict>

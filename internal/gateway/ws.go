@@ -426,7 +426,22 @@ func (g *SinglePaneGateway) HandleMeshProxy(ctx context.Context, _ string, raw j
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return nil, err
 	}
+	okFrame := func(typ string, payload any, err error) (json.RawMessage, error) {
+		resp := Frame{Type: typ}
+		if err != nil {
+			resp.Error = err.Error()
+		} else if payload != nil {
+			resp.Payload, _ = json.Marshal(payload)
+		}
+		return json.Marshal(resp)
+	}
 	switch f.Type {
+	case "topology.get":
+		if g.cb.ListTopology == nil {
+			return okFrame("topology", map[string]any{}, nil)
+		}
+		return okFrame("topology", g.cb.ListTopology(), nil)
+
 	case "chat.send":
 		var p struct {
 			BotID string `json:"bot_id"`
@@ -438,13 +453,101 @@ func (g *SinglePaneGateway) HandleMeshProxy(ctx context.Context, _ string, raw j
 		if p.BotID == "" {
 			p.BotID = f.Target
 		}
+		if g.cb.SendChatMessage == nil {
+			return nil, context.Canceled
+		}
 		res, err := g.cb.SendChatMessage(ctx, p.BotID, p.Text)
 		if err != nil {
 			return nil, err
 		}
-		out, _ := json.Marshal(res)
-		return json.Marshal(Frame{Type: "chat.send.ack", Payload: out})
+		return okFrame("chat.send.ack", res, nil)
+
+	case "approval.decide":
+		var p struct {
+			CardID          string `json:"card_id"`
+			Choice          string `json:"choice"`
+			WhitelistDomain string `json:"whitelist_domain"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return nil, err
+		}
+		if g.cb.SecurityGateway == nil {
+			return okFrame("approval.decide.ack", map[string]bool{"ok": false}, nil)
+		}
+		err := g.cb.SecurityGateway.Resolve(p.CardID, security.UserApprovalChoice{
+			Choice:          p.Choice,
+			WhitelistDomain: p.WhitelistDomain,
+			DecidedBy:       "user",
+		})
+		return okFrame("approval.decide.ack", map[string]bool{"ok": err == nil}, err)
+
+	case "cli.cancel":
+		var p struct {
+			TaskID string `json:"task_id"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return nil, err
+		}
+		if g.cb.CLIPool == nil {
+			return okFrame("cli.cancel.ack", map[string]bool{"ok": false}, nil)
+		}
+		err := g.cb.CLIPool.Cancel(p.TaskID)
+		return okFrame("cli.cancel.ack", map[string]bool{"ok": err == nil}, err)
+
+	case "verify.ready":
+		var p struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return nil, err
+		}
+		if g.cb.VerifyManager == nil {
+			return okFrame("verify.ready.ack", map[string]bool{"ok": false}, nil)
+		}
+		err := g.cb.VerifyManager.StartLiveSession(context.Background(), p.SessionID, g.PushVerifyFrame)
+		return okFrame("verify.ready.ack", map[string]bool{"ok": err == nil}, err)
+
+	case "verify.input":
+		var p struct {
+			SessionID string                  `json:"session_id"`
+			Event     organs.VerifyInputEvent `json:"event"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return nil, err
+		}
+		if g.cb.VerifyManager == nil {
+			return okFrame("verify.input.ack", map[string]bool{"ok": false}, nil)
+		}
+		err := g.cb.VerifyManager.DispatchInput(p.SessionID, p.Event)
+		return okFrame("verify.input.ack", map[string]bool{"ok": err == nil}, err)
+
+	case "verify.complete":
+		var p struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return nil, err
+		}
+		if g.cb.VerifyManager == nil {
+			return okFrame("verify.complete.ack", map[string]bool{"ok": false}, nil)
+		}
+		sess, err := g.cb.VerifyManager.CompleteSession(p.SessionID)
+		return okFrame("verify.complete.ack", sess, err)
+
+	case "verify.cancel":
+		var p struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(f.Payload, &p); err != nil {
+			return nil, err
+		}
+		if g.cb.VerifyManager == nil {
+			return okFrame("verify.cancel.ack", map[string]bool{"ok": false}, nil)
+		}
+		sess, _ := g.cb.VerifyManager.StopLiveSession(p.SessionID, "CANCELLED")
+		return okFrame("verify.cancel.ack", sess, nil)
+
 	default:
-		return json.Marshal(Frame{Type: f.Type + ".ack", Payload: json.RawMessage(`{"ok":true}`)})
+		return okFrame(f.Type+".ack", map[string]bool{"ok": false}, nil)
 	}
 }

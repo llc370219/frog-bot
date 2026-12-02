@@ -60,6 +60,7 @@ type Bot struct {
 
 	modelMu        sync.RWMutex
 	memoryMu       sync.Mutex
+	workspaceCfgMu sync.RWMutex
 	pool           *channelPool // 设备上所有 Bot 共用的 API 渠道
 	hasRoutes      bool         // 本 Bot 保存过模型选择（否则退回启动配置里的模型）
 	chatModel      string

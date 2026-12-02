@@ -101,7 +101,11 @@ func openHostRuntime(bs *Bots) (*HostRuntime, error) {
 	browserPool := organs.NewBrowserPool(leases, time.Duration(hcfg.BrowserIdleSec)*time.Second)
 	verifyMgr := organs.NewReadyToVerifyManager(browserPool, cliPool, leases)
 
-	m, err := mesh.OpenMesh(layout.HostDir, hcfg.NodeName, hcfg.NetworkTag, "")
+	pubURL := strings.TrimSpace(hcfg.PublicURL)
+	if envPub := strings.TrimSpace(os.Getenv("FROGBOT_PUBLIC_URL")); envPub != "" {
+		pubURL = envPub
+	}
+	m, err := mesh.OpenMesh(layout.HostDir, hcfg.NodeName, hcfg.NetworkTag, pubURL)
 	if err != nil {
 		return nil, fmt.Errorf("init FrogLink Mesh: %w", err)
 	}
@@ -244,7 +248,8 @@ func openHostRuntime(bs *Bots) (*HostRuntime, error) {
 		log.Printf("⚠ frog-exec 桥监听未启动（%s）: %v", sockPath, err)
 	}
 
-	// Start daily disk GC loop & passive CLI local usage estimator refresh
+	// Start daily disk GC loop, FrogLink Mesh auto-connect, & passive CLI local usage estimator refresh
+	m.StartAutoConnect(ctx)
 	hr.GC.StartDailyLoop(ctx, nil)
 	go func() {
 		quota.RefreshLocalEstimates()

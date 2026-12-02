@@ -85,7 +85,7 @@ struct BotRef: Hashable, Codable {
 
 // ---------- 时间线里的东西 ----------
 
-struct Card: Hashable {
+struct Card: Codable, Hashable {
     var id: String
     var question: String
     var options: [String]
@@ -101,7 +101,7 @@ struct Card: Hashable {
     }
 }
 
-struct SecretRequest: Hashable {
+struct SecretRequest: Codable, Hashable {
     var id: String
     var name: String
     var description: String?
@@ -117,12 +117,12 @@ struct SecretRequest: Hashable {
     }
 }
 
-struct Reaction: Hashable {
+struct Reaction: Codable, Hashable {
     var by: String // user | bot
     var emoji: String
 }
 
-struct Msg: Identifiable, Hashable {
+struct Msg: Identifiable, Codable, Hashable {
     var id: String
     var role: String // user | assistant
     var text: String
@@ -152,7 +152,7 @@ struct Msg: Identifiable, Hashable {
     }
 }
 
-struct Step: Identifiable, Hashable {
+struct Step: Identifiable, Codable, Hashable {
     var id: String
     var tool: String
     var args: JSON
@@ -165,13 +165,13 @@ struct Step: Identifiable, Hashable {
     var doneAt: Double?
 }
 
-enum TaskStatus: String {
+enum TaskStatus: String, Codable {
     case queued, running, paused, completed, failed, cancelled
 
     var terminal: Bool { self == .completed || self == .failed || self == .cancelled }
 }
 
-struct BotTask: Identifiable, Hashable {
+struct BotTask: Identifiable, Codable, Hashable {
     var id: String
     var title: String
     var input: String
@@ -204,7 +204,7 @@ struct BotTask: Identifiable, Hashable {
     }
 }
 
-struct Approval: Identifiable, Hashable {
+struct Approval: Identifiable, Codable, Hashable {
     var id: String
     var taskID: String
     var toolName: String
@@ -218,9 +218,9 @@ struct Approval: Identifiable, Hashable {
     var fromChat: Bool { taskID.hasPrefix("chat_") }
 }
 
-enum ItemKind: Hashable { case msg, task, approval }
+enum ItemKind: String, Codable, Hashable { case msg, task, approval }
 
-struct TimelineItem: Hashable, Identifiable {
+struct TimelineItem: Codable, Hashable, Identifiable {
     var kind: ItemKind
     var id: String
 }
@@ -357,4 +357,118 @@ struct Schedule: Codable, Hashable, Identifiable {
     var last_run_local: String?
     var last_status: String?
     var at_local: String?
+}
+
+struct AggregatedSchedule: Codable, Hashable, Identifiable {
+    var id: String
+    var bot_id: String
+    var bot_name: String
+    var bot_avatar_slot: Int?
+    var title: String
+    var prompt: String?
+    var enabled: Bool
+    var kind: String?
+    var timezone: String?
+    var hour: Int?
+    var minute: Int?
+    var weekdays: [Int]?
+    var next_run_local: String?
+    var last_run_local: String?
+    var last_status: String?
+    var at_local: String?
+}
+
+struct ScheduleDraftPayload: Encodable {
+    var title: String
+    var prompt: String
+    var kind: String // once | daily | weekly
+    var timezone: String = TimeZone.current.identifier
+    var at_local: String?
+    var hour: Int
+    var minute: Int
+    var weekdays: [Int]?
+    var enabled: Bool = true
+}
+
+struct PersonalCalendarEvent: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var date: String // YYYY-MM-DD
+    var start_hour: Int
+    var start_minute: Int
+    var duration_minutes: Int
+    var repeat_rule: String // once | daily | weekdays | weekly
+    var note: String?
+    var completed: Bool?
+    var updated_at: String?
+}
+
+struct BotAgentBinding: Codable, Hashable, Identifiable {
+    var id: String
+    var enabled: Bool
+    var permission: String?
+}
+
+struct BotProjectLink: Codable, Hashable, Identifiable {
+    var project_id: String
+    var writable: Bool
+    var id: String { project_id }
+}
+
+struct BotWorkspaceConfig: Codable, Hashable {
+    var thinking_enabled: Bool
+    var primary_agent: String?
+    var agents: [BotAgentBinding]
+    var linked_projects: [BotProjectLink]
+    var linked_bots: [String]
+    var updated_at: String?
+
+    static let `default` = BotWorkspaceConfig(
+        thinking_enabled: true,
+        primary_agent: nil,
+        agents: [],
+        linked_projects: [],
+        linked_bots: [],
+        updated_at: nil
+    )
+
+    init(
+        thinking_enabled: Bool = true,
+        primary_agent: String? = nil,
+        agents: [BotAgentBinding] = [],
+        linked_projects: [BotProjectLink] = [],
+        linked_bots: [String] = [],
+        updated_at: String? = nil
+    ) {
+        self.thinking_enabled = thinking_enabled
+        self.primary_agent = primary_agent
+        self.agents = agents
+        self.linked_projects = linked_projects
+        self.linked_bots = linked_bots
+        self.updated_at = updated_at
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        thinking_enabled = (try? c.decodeIfPresent(Bool.self, forKey: .thinking_enabled)) ?? true
+        primary_agent = try? c.decodeIfPresent(String.self, forKey: .primary_agent)
+        agents = (try? c.decodeIfPresent([BotAgentBinding].self, forKey: .agents)) ?? []
+        linked_projects = (try? c.decodeIfPresent([BotProjectLink].self, forKey: .linked_projects)) ?? []
+        linked_bots = (try? c.decodeIfPresent([String].self, forKey: .linked_bots)) ?? []
+        updated_at = try? c.decodeIfPresent(String.self, forKey: .updated_at)
+    }
+}
+
+struct UsageSummaryItem: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var kind: String // cli | budget | channel
+    var detail: String
+    var used_text: String
+    var remaining_pct: Double
+    var healthy: Bool
+}
+
+struct UsageSummaryResponse: Codable, Hashable {
+    var items: [UsageSummaryItem]
 }

@@ -9,6 +9,11 @@ struct SchedulerView: View {
     @State private var feedback: (text: String, error: Bool)?
     @State private var busy = false
     @State private var deleting: Schedule?
+    @State private var showingAdd = false
+    @State private var newTitle = ""
+    @State private var newPrompt = ""
+    @State private var newKind = "daily"
+    @State private var newTime = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
 
     var body: some View {
         List {
@@ -35,7 +40,7 @@ struct SchedulerView: View {
                             }
                     }
                 } footer: {
-                    Text("新建或修改计划：直接在聊天里告诉 \(session.profile.name)，例如「每天早上 9 点检查一次服务器」。创建前会先请你确认。左滑一条计划可以立即执行或删除。")
+                    Text("点右上角 + 可新建自动化日程，左滑可立即执行或删除。")
                 }
             } else if loadError == nil {
                 HStack { ProgressView(); Text("正在读取…").foregroundStyle(Theme.fg3) }
@@ -44,13 +49,91 @@ struct SchedulerView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("自动调度器")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    newTitle = ""
+                    newPrompt = ""
+                    newKind = "daily"
+                    showingAdd = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
         .refreshable { await load() }
         .task(id: "\(session.ref.key)-\(session.scheduleRevision)") { await load() }
+        .sheet(isPresented: $showingAdd) {
+            NavigationStack {
+                Form {
+                    Section("基本信息") {
+                        TextField("标题（如：每日晨报）", text: $newTitle)
+                        TextField("执行内容", text: $newPrompt, axis: .vertical).lineLimit(2...5)
+                    }
+                    Section("节奏") {
+                        Picker("重复", selection: $newKind) {
+                            Text("每天").tag("daily")
+                            Text("工作日").tag("weekdays")
+                            Text("单次").tag("once")
+                        }
+                        DatePicker("时间", selection: $newTime, displayedComponents: newKind == "once" ? [.date, .hourAndMinute] : [.hourAndMinute])
+                    }
+                }
+                .navigationTitle("新建定时计划")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { showingAdd = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") { createPlan() }
+                            .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
         .confirmationDialog("删除定时计划「\(deleting?.title ?? "")」？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible) {
             Button("删除", role: .destructive) {
                 if let p = deleting { act(p, "delete") }
                 deleting = nil
+            }
+        }
+    }
+
+    private func createPlan() {
+        let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = newPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: newTime)
+        let kind: String
+        var weekdays: [Int]? = nil
+        var atLocal: String? = nil
+        if newKind == "weekdays" { kind = "weekly"; weekdays = [1, 2, 3, 4, 5] }
+        else if newKind == "once" {
+            kind = "once"
+            let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
+            atLocal = f.string(from: newTime)
+        } else { kind = "daily" }
+
+        let payload = ScheduleDraftPayload(
+            title: title,
+            prompt: prompt.isEmpty ? title : prompt,
+            kind: kind,
+            timezone: TimeZone.current.identifier,
+            at_local: atLocal,
+            hour: comps.hour ?? 9,
+            minute: comps.minute ?? 0,
+            weekdays: weekdays,
+            enabled: true
+        )
+        showingAdd = false
+        Task {
+            do {
+                _ = try await session.createSchedule(payload)
+                feedback = ("已创建「\(title)」", false)
+                await load()
+            } catch {
+                feedback = ("创建失败：\(error.localizedDescription)", true)
             }
         }
     }

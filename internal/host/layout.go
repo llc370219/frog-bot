@@ -44,6 +44,7 @@ type BotLayout struct {
 type HostConfig struct {
 	NodeName          string            `yaml:"node_name" json:"node_name"`
 	NetworkTag        string            `yaml:"network_tag,omitempty" json:"network_tag,omitempty"` // e.g. "[家庭宽带IP]"
+	PublicURL         string            `yaml:"public_url,omitempty" json:"public_url,omitempty"`   // e.g. "https://bot.example.com" for public Mesh nodes
 	WorkerUser        string            `yaml:"worker_user,omitempty" json:"worker_user,omitempty"` // e.g. "frog-worker"
 	CLIFallbackChain  []string          `yaml:"cli_fallback_chain,omitempty" json:"cli_fallback_chain,omitempty"`
 	CLIMaxConcurrent  int               `yaml:"cli_max_concurrent,omitempty" json:"cli_max_concurrent,omitempty"`

@@ -7,7 +7,11 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Binding var path: [Nav]
     @AppStorage(Prefs.appearance) private var appearance = "system"
+    @AppStorage(Prefs.developerMode) private var developerMode = false
+    @AppStorage(Prefs.sshEnabled) private var sshEnabled = false
     @State private var selectedServerID: UUID?
+    @State private var versionTapCount = 0
+    @State private var sshStore = SSHStore.shared
 
     private var activeServer: ServerEntry? {
         if let id = selectedServerID, let s = model.server(id) { return s }
@@ -74,15 +78,89 @@ struct SettingsView: View {
                 }
             }
 
-            Section("关于") {
-                HStack(spacing: 14) {
-                    FrogMark(size: 42)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("frog").font(.headline)
-                        Text("客户端 v\(version)").font(.subheadline).monospacedDigit().foregroundStyle(Theme.fg3)
+            if developerMode {
+                Section {
+                    Toggle(isOn: $sshEnabled) {
+                        Label("SSH 终端", systemImage: "terminal")
                     }
+
+                    if sshEnabled {
+                        NavigationLink(value: Nav.sshHosts) {
+                            LabeledContent {
+                                Text(sshStore.hosts.isEmpty ? "未添加" : "\(sshStore.hosts.count) 台")
+                                    .foregroundStyle(Theme.fg3)
+                            } label: {
+                                Label("SSH 服务器", systemImage: "server.rack")
+                            }
+                        }
+
+                        NavigationLink(value: Nav.sshKeys) {
+                            LabeledContent {
+                                Text("\(sshStore.keys.count) 把")
+                                    .foregroundStyle(Theme.fg3)
+                            } label: {
+                                Label("本地 SSH 密钥", systemImage: "key.fill")
+                            }
+                        }
+
+                        NavigationLink(value: Nav.sshKnownHosts) {
+                            LabeledContent {
+                                Text("\(sshStore.knownHosts.count) 台")
+                                    .foregroundStyle(Theme.fg3)
+                            } label: {
+                                Label("已信任指纹", systemImage: "checkmark.shield")
+                            }
+                        }
+                    }
+
+                    Button("关闭开发者模式", role: .destructive) {
+                        Haptics.tap()
+                        withAnimation(.snappy(duration: 0.22)) {
+                            sshEnabled = false
+                            developerMode = false
+                            versionTapCount = 0
+                        }
+                    }
+                } header: {
+                    Text("开发者模式")
+                } footer: {
+                    Text(sshEnabled
+                         ? "SSH 仅向已开启开发者模式的用户展示，本地私钥保存在系统钥匙串中，不上传云端。也可在首页左下角菜单快速进入。"
+                         : "开启后可使用原生 SSH 终端直连服务器并管理本机密钥。")
                 }
-                .padding(.vertical, 2)
+            }
+
+            Section("关于") {
+                Button {
+                    guard !developerMode else { return }
+                    versionTapCount += 1
+                    if versionTapCount >= 7 {
+                        Haptics.success()
+                        withAnimation(.snappy(duration: 0.24)) {
+                            developerMode = true
+                            versionTapCount = 0
+                        }
+                    } else if versionTapCount >= 4 {
+                        Haptics.tap()
+                    }
+                } label: {
+                    HStack(spacing: 14) {
+                        FrogMark(size: 42)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("frog").font(.headline).foregroundStyle(Theme.fg)
+                            Text("客户端 v\(version)").font(.subheadline).monospacedDigit().foregroundStyle(Theme.fg3)
+                            if !developerMode && versionTapCount >= 4 {
+                                Text("再点 \(7 - versionTapCount) 次开启开发者模式")
+                                    .font(.caption2)
+                                    .foregroundStyle(Theme.fg4)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
                 Link(destination: URL(string: "https://github.com/llc370219/frog-bot")!) {
                     Label("GitHub", systemImage: "arrow.up.right.square")

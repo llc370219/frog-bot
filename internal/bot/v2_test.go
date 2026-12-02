@@ -75,4 +75,19 @@ func TestV2FullStackEndpoints(t *testing.T) {
 	if w := do("POST", "/api/v2/backup/export", map[string]string{"passphrase": "TestPass#2026"}); w.Code != 200 || !strings.HasPrefix(w.Body.String(), "FROGBK02") {
 		t.Fatalf("POST /api/v2/backup/export failed: %d len=%d", w.Code, w.Body.Len())
 	}
+
+	// 7. /api/v2/relay/ws MUST be disabled by default when FROGBOT_RELAY_TOKEN is unset
+	if w := do("GET", "/api/v2/relay/ws", nil); w.Code != http.StatusForbidden {
+		t.Fatalf("GET /api/v2/relay/ws without token must be 403, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 8. /api/v2/mesh/config updates public_url & network_tag and persists
+	if w := do("POST", "/api/v2/mesh/config", map[string]string{
+		"node_name": "sg-vps", "network_tag": "[海外VPS]", "public_url": "https://sg.example.com",
+	}); w.Code != 200 || !strings.Contains(w.Body.String(), "https://sg.example.com") {
+		t.Fatalf("POST /api/v2/mesh/config failed: %d %s", w.Code, w.Body.String())
+	}
+	if w := do("GET", "/api/v2/mesh/peers", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "https://sg.example.com") {
+		t.Fatalf("GET /api/v2/mesh/peers failed: %d %s", w.Code, w.Body.String())
+	}
 }

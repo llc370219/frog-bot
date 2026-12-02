@@ -57,6 +57,7 @@ type Bots struct {
 	retired    sync.WaitGroup
 	sharedMu   sync.Mutex
 	deliveryMu sync.Mutex
+	calendarMu sync.Mutex
 	network    *peerNetwork
 	relay      relayHub
 	closed     bool
@@ -509,6 +510,51 @@ func (bs *Bots) buildHandler(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/channels", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, bs.channelsView(), nil)
+	})
+	mux.HandleFunc("GET /api/usage/summary", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, bs.UsageSummary(), nil)
+	})
+	mux.HandleFunc("GET /api/schedules/all", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, bs.AllBotSchedules(), nil)
+	})
+	mux.HandleFunc("GET /api/workspace-configs", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, bs.AllWorkspaceConfigs(), nil)
+	})
+	mux.HandleFunc("GET /api/calendar/events", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		list, err := bs.ListCalendarEvents()
+		writeJSON(w, list, err)
+	})
+	mux.HandleFunc("POST /api/calendar/events", func(w http.ResponseWriter, r *http.Request) {
+		var ev PersonalCalendarEvent
+		if !decodeJSON(w, r, &ev, 64<<10) {
+			return
+		}
+		created, err := bs.CreateCalendarEvent(ev)
+		writeJSON(w, created, err)
+	})
+	mux.HandleFunc("PUT /api/calendar/events/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var ev PersonalCalendarEvent
+		if !decodeJSON(w, r, &ev, 64<<10) {
+			return
+		}
+		updated, err := bs.UpdateCalendarEvent(r.PathValue("id"), ev)
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, updated, err)
+	})
+	mux.HandleFunc("DELETE /api/calendar/events/{id}", func(w http.ResponseWriter, r *http.Request) {
+		err := bs.DeleteCalendarEvent(r.PathValue("id"))
+		if errors.Is(err, os.ErrNotExist) {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true}, err)
 	})
 	mux.HandleFunc("/api/", http.NotFound)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {

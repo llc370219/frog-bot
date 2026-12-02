@@ -9,6 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -1171,8 +1173,13 @@ func cliConfigCmd(args []string) {
   frog config mode local|server     切换本机模式 / 服务器模式
   frog config port 8080             设置监听端口
   frog config addr 0.0.0.0:8080     设置监听地址
-  frog config remote e2ee|reality|p2p|off   切换远程穿透模式
-  frog config relay default|off|wss://...   设置 E2EE 中继地址
+  frog config remote e2ee|off       开启/关闭 E2EE 远程互联（兼容 reality|p2p）
+  frog config relay default|off|wss://...   设置 E2EE 中继（默认官方中继，支持自建/CF Worker）
+  frog config relay-token <令牌|clear>      设置或清除私有中继访问令牌
+  frog config lan :8089|off         设置局域网/直连 E2EE 端口（或 off 关闭）
+  frog config host <公网IP或域名|clear>     指定对外直连地址（独立 IP 服务器或固定内网 IP）
+  frog config direct <IP[:端口]|https://域名|default>  一键切换独立 IP / 自有域名 E2EE 直连或恢复默认
+  frog config route relay|lan       设置路由优先级（默认 relay 公网优先，次选局域网）
   frog config name 我的家用电脑       设置显示给手机的设备名称
   frog config channel beta|stable   切换自动更新通道`)
 		return
@@ -1213,9 +1220,15 @@ func printConfig(env cliEnv) {
 		if rm.EffectiveRelayURL != "" {
 			tag := "自定义"
 			if rm.UsingDefaultRelay {
-				tag = "内置默认"
+				tag = "官方默认"
 			}
-			fmt.Printf("  E2EE 中继：%s（%s）\n", rm.EffectiveRelayURL, tag)
+			fmt.Printf("  E2EE 通道：%s（%s）\n", rm.EffectiveRelayURL, tag)
+		}
+		if rm.E2EELANAddr != "" {
+			fmt.Printf("  直连地址： %s（监听 %s）\n", rm.E2EELANAddr, rm.E2EELANListen)
+		}
+		if rm.E2EERoutePriority != "" {
+			fmt.Printf("  路由策略： %s（relay=公网为主/局域网次选，lan=局域网优先）\n", rm.E2EERoutePriority)
 		}
 	} else if raw, err := os.ReadFile(filepath.Join(env.dataDir, "remote.json")); err == nil {
 		var rc remote.Config
@@ -1226,9 +1239,15 @@ func printConfig(env cliEnv) {
 			}
 			relay := rc.E2EERelayURL
 			if relay == "" {
-				relay = remote.ResolveDefaultE2EERelayURL("") + "（内置默认）"
+				relay = remote.ResolveDefaultE2EERelayURL("") + "（官方默认）"
 			}
-			fmt.Printf("  E2EE 中继：%s\n", relay)
+			fmt.Printf("  E2EE 通道：%s\n", relay)
+			if rc.PublicHost != "" {
+				fmt.Printf("  公网/直连：%s（端口 %s）\n", rc.PublicHost, rc.E2EELANListen)
+			}
+			if rc.E2EERoutePriority != "" {
+				fmt.Printf("  路由策略： %s\n", rc.E2EERoutePriority)
+			}
 		}
 	}
 	fmt.Println()
@@ -1298,12 +1317,115 @@ func applyConfigKV(env cliEnv, key, val string) error {
 		fmt.Printf("✓ 已将监听地址设为 %s（运行 frog restart 生效）\n", val)
 		return nil
 
-	case "remote", "relay", "name":
+	case "remote", "relay", "relay-token", "lan", "host", "direct", "route", "name":
 		return applyRemoteConfigKV(env, key, val)
 
 	default:
-		return fmt.Errorf("不支持的配置项：%s（支持 mode / port / addr / remote / relay / name / channel）", key)
+		return fmt.Errorf("不支持的配置项：%s（支持 mode / port / addr / remote / relay / relay-token / lan / host / direct / route / name / channel）", key)
 	}
+}
+
+func mutateRemoteSaveInput(in *remote.SaveInput, key, val string) error {
+	switch key {
+	case "remote":
+		m := strings.ToLower(strings.TrimSpace(val))
+		if m == "on" {
+			m = remote.ModeE2EE
+		}
+		in.Mode = m
+
+	case "relay":
+		if strings.EqualFold(val, "default") {
+			in.E2EERelayURL = ""
+		} else {
+			in.E2EERelayURL = val
+		}
+
+	case "relay-token":
+		if strings.EqualFold(val, "clear") || strings.EqualFold(val, "none") || val == "-" {
+			in.E2EERelayToken = ""
+		} else {
+			in.E2EERelayToken = val
+		}
+
+	case "lan":
+		if strings.EqualFold(val, "off") {
+			in.E2EELANListen = "off"
+		} else {
+			in.E2EELANListen = val
+		}
+
+	case "host":
+		if strings.EqualFold(val, "clear") || strings.EqualFold(val, "auto") || val == "-" {
+			in.PublicHost = ""
+		} else {
+			in.PublicHost = val
+		}
+
+	case "route":
+		v := strings.ToLower(strings.TrimSpace(val))
+		if v != remote.RoutePriorityRelay && v != remote.RoutePriorityLAN && v != "direct" {
+			return errors.New("route 只能为 relay（公网为主/局域网次选）或 lan（局域网优先）")
+		}
+		in.E2EERoutePriority = remote.NormalizeRoutePriority(v)
+
+	case "direct":
+		v := strings.TrimSpace(val)
+		if strings.EqualFold(v, "default") || strings.EqualFold(v, "off") {
+			// 恢复默认：官方中继为主 + 局域网 :8089 次选
+			in.Mode = remote.ModeE2EE
+			in.E2EERelayURL = ""
+			in.E2EERelayToken = ""
+			in.PublicHost = ""
+			if strings.EqualFold(in.E2EELANListen, "off") || in.E2EELANListen == "" {
+				in.E2EELANListen = ":8089"
+			}
+			in.E2EERoutePriority = remote.RoutePriorityRelay
+			return nil
+		}
+		in.Mode = remote.ModeE2EE
+		// 1) 自有域名 HTTPS/WSS 直连（自动补全 /api/v2/e2ee/ws，走 443 零中继直连）
+		lower := strings.ToLower(v)
+		if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "wss://") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "ws://") {
+			raw := v
+			if strings.HasPrefix(lower, "https://") {
+				raw = "wss://" + v[len("https://"):]
+			} else if strings.HasPrefix(lower, "http://") {
+				raw = "ws://" + v[len("http://"):]
+			}
+			u, err := url.Parse(raw)
+			if err != nil || u.Host == "" {
+				return errors.New("直连域名 URL 格式无效，示例：https://bot.example.com 或 wss://bot.example.com/api/v2/e2ee/ws")
+			}
+			if u.Path == "" || u.Path == "/" {
+				u.Path = "/api/v2/e2ee/ws"
+			}
+			in.E2EERelayURL = u.String()
+			in.E2EERelayToken = ""
+			in.E2EERoutePriority = remote.RoutePriorityRelay
+			return nil
+		}
+		// 2) 独立公网 IP / 域名裸端口直连（无域名无 VPN，直走 X25519+PSK+AES-256-GCM E2EE）
+		host := v
+		port := ""
+		if h, p, err := net.SplitHostPort(v); err == nil && h != "" && p != "" {
+			host = h
+			port = p
+		}
+		in.E2EERelayURL = remote.E2EERelayOffSentinel
+		in.E2EERelayToken = ""
+		in.PublicHost = host
+		if port != "" {
+			in.E2EELANListen = ":" + port
+		} else if strings.EqualFold(in.E2EELANListen, "off") || in.E2EELANListen == "" {
+			in.E2EELANListen = ":8089"
+		}
+		in.E2EERoutePriority = remote.RoutePriorityLAN
+
+	case "name":
+		in.ServerName = val
+	}
+	return nil
 }
 
 func applyRemoteConfigKV(env cliEnv, key, val string) error {
@@ -1315,22 +1437,33 @@ func applyRemoteConfigKV(env cliEnv, key, val string) error {
 		if raw, rerr := os.ReadFile(p); rerr == nil {
 			_ = json.Unmarshal(raw, &rc)
 		}
-		switch key {
-		case "remote":
-			m := strings.ToLower(val)
-			if m == "on" {
-				m = remote.ModeE2EE
-			}
-			rc.Mode = m
-		case "relay":
-			if strings.EqualFold(val, "default") {
-				rc.E2EERelayURL = ""
-			} else {
-				rc.E2EERelayURL = val
-			}
-		case "name":
-			rc.ServerName = val
+		if rc.Mode == "" {
+			rc.Mode = remote.ModeE2EE
 		}
+		in := remote.SaveInput{
+			Mode:              rc.Mode,
+			RealityListen:     rc.RealityListen,
+			P2PListen:         rc.P2PListen,
+			RelayAddr:         rc.RelayAddr,
+			RelayToken:        rc.RelayToken,
+			E2EERelayURL:      rc.E2EERelayURL,
+			E2EERelayToken:    rc.E2EERelayToken,
+			E2EELANListen:     rc.E2EELANListen,
+			E2EERoutePriority: rc.E2EERoutePriority,
+			PublicHost:        rc.PublicHost,
+			SNI:               rc.SNI,
+			ServerName:        rc.ServerName,
+		}
+		if err := mutateRemoteSaveInput(&in, key, val); err != nil {
+			return err
+		}
+		rc.Mode = in.Mode
+		rc.E2EERelayURL = in.E2EERelayURL
+		rc.E2EERelayToken = in.E2EERelayToken
+		rc.E2EELANListen = in.E2EELANListen
+		rc.E2EERoutePriority = in.E2EERoutePriority
+		rc.PublicHost = in.PublicHost
+		rc.ServerName = in.ServerName
 		if err := os.MkdirAll(env.dataDir, 0o700); err != nil {
 			return err
 		}
@@ -1344,33 +1477,21 @@ func applyRemoteConfigKV(env cliEnv, key, val string) error {
 
 	cur := live.Remote
 	in := remote.SaveInput{
-		Mode:           cur.Mode,
-		RealityListen:  cur.RealityListen,
-		P2PListen:      cur.P2PListen,
-		RelayAddr:      cur.RelayAddr,
-		RelayToken:     cur.RelayToken,
-		E2EERelayURL:   cur.E2EERelayURL,
-		E2EERelayToken: cur.E2EERelayToken,
-		E2EELANListen:  cur.E2EELANListen,
-		PublicHost:     cur.PublicHost,
-		SNI:            cur.SNI,
-		ServerName:     cur.ServerName,
+		Mode:              cur.Mode,
+		RealityListen:     cur.RealityListen,
+		P2PListen:         cur.P2PListen,
+		RelayAddr:         cur.RelayAddr,
+		RelayToken:        cur.RelayToken,
+		E2EERelayURL:      cur.E2EERelayURL,
+		E2EERelayToken:    cur.E2EERelayToken,
+		E2EELANListen:     cur.E2EELANListen,
+		E2EERoutePriority: cur.E2EERoutePriority,
+		PublicHost:        cur.PublicHost,
+		SNI:               cur.SNI,
+		ServerName:        cur.ServerName,
 	}
-	switch key {
-	case "remote":
-		m := strings.ToLower(val)
-		if m == "on" {
-			m = remote.ModeE2EE
-		}
-		in.Mode = m
-	case "relay":
-		if strings.EqualFold(val, "default") {
-			in.E2EERelayURL = ""
-		} else {
-			in.E2EERelayURL = val
-		}
-	case "name":
-		in.ServerName = val
+	if err := mutateRemoteSaveInput(&in, key, val); err != nil {
+		return err
 	}
 	sv, err := cc.UpdateRemoteConfig(in)
 	if err != nil {

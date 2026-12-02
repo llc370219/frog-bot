@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		B1C2D3E4F5061728394A5B6C /* FrogBox.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* FrogBox.xcframework */; };
+		C17ADE100000000000000003 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = C17ADE100000000000000002 /* Citadel */; };
+		5F77E2000000000000000003 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 5F77E2000000000000000002 /* SwiftTerm */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +32,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				B1C2D3E4F5061728394A5B6C /* FrogBox.xcframework in Frameworks */,
+				C17ADE100000000000000003 /* Citadel in Frameworks */,
+				5F77E2000000000000000003 /* SwiftTerm in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -83,6 +87,8 @@
 			);
 			name = frog;
 			packageProductDependencies = (
+				C17ADE100000000000000002 /* Citadel */,
+				5F77E2000000000000000002 /* SwiftTerm */,
 			);
 			productName = frog;
 			productReference = D2A57DC1D883FD21FB995169 /* frog.app */;
@@ -112,6 +118,10 @@
 			);
 			mainGroup = 2B731CEFC6751AAE0EC69B98;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				C17ADE100000000000000001 /* XCRemoteSwiftPackageReference "Citadel" */,
+				5F77E2000000000000000001 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 86024CAD1E83101D97359D73 /* Products */;
 			projectDirPath = "";
@@ -294,6 +304,38 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		C17ADE100000000000000001 /* XCRemoteSwiftPackageReference "Citadel" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/orlandos-nl/Citadel.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.12.1;
+			};
+		};
+		5F77E2000000000000000001 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.11.2;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C17ADE100000000000000002 /* Citadel */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C17ADE100000000000000001 /* XCRemoteSwiftPackageReference "Citadel" */;
+			productName = Citadel;
+		};
+		5F77E2000000000000000002 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5F77E2000000000000000001 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
 }

@@ -164,40 +164,62 @@ func (b *Bot) scheduleMutate(op string, args json.RawMessage, apply func() (stri
 
 func parseScheduleDraft(a json.RawMessage) (scheduler.Draft, error) {
 	v, err := readArgs[struct {
-		ID       string `json:"schedule_id"`
-		Title    string
-		Prompt   string
-		Kind     string
-		Timezone string
-		AtLocal  string `json:"at_local"` // 2006-01-02 15:04 或 15:04（今天/明天由后端按 now 理解：必须带日期）
-		Hour     int
-		Minute   int
-		Weekdays []int
-		Overlap  string
-		Enabled  *bool
+		ID         string `json:"id"`
+		ScheduleID string `json:"schedule_id"`
+		Title      string `json:"title"`
+		Prompt     string `json:"prompt"`
+		Kind       string `json:"kind"`
+		Timezone   string `json:"timezone"`
+		AtLocal    string `json:"at_local"` // 2006-01-02 15:04 或 15:04（今天/明天由后端按 now 理解：必须带日期）
+		Hour       int    `json:"hour"`
+		Minute     int    `json:"minute"`
+		Weekdays   []int  `json:"weekdays"`
+		Overlap    string `json:"overlap"`
+		Enabled    *bool  `json:"enabled"`
 	}](a)
 	if err != nil {
 		return scheduler.Draft{}, err
 	}
+	id := strings.TrimSpace(v.ScheduleID)
+	if id == "" {
+		id = strings.TrimSpace(v.ID)
+	}
+	v.Title = strings.TrimSpace(v.Title)
+	v.Prompt = strings.TrimSpace(v.Prompt)
+	v.Kind = strings.ToLower(strings.TrimSpace(v.Kind))
 	if v.Title == "" || v.Prompt == "" || v.Kind == "" {
 		return scheduler.Draft{}, errors.New("需要 title、prompt、kind")
 	}
-	tz := v.Timezone
+	tz := strings.TrimSpace(v.Timezone)
 	if tz == "" {
 		tz = scheduler.DefaultTimezone
 	}
 	spec := scheduler.Spec{Kind: scheduler.Kind(v.Kind), Timezone: tz, Hour: v.Hour, Minute: v.Minute}
 	switch spec.Kind {
 	case scheduler.Once:
-		if v.AtLocal == "" {
+		if strings.TrimSpace(v.AtLocal) == "" {
 			return scheduler.Draft{}, errors.New("单次计划需要 at_local（例如 2026-11-10 09:00）")
 		}
-		t, err := time.ParseInLocation("2006-01-02 15:04", v.AtLocal, schedulerMustLoc(tz))
-		if err != nil {
-			t, err = time.ParseInLocation("2006-01-02 15:04:05", v.AtLocal, schedulerMustLoc(tz))
+		loc := schedulerMustLoc(tz)
+		var t time.Time
+		var parseErr error
+		for _, layout := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02T15:04:05"} {
+			if parsed, err := time.ParseInLocation(layout, strings.TrimSpace(v.AtLocal), loc); err == nil {
+				t = parsed
+				parseErr = nil
+				break
+			} else {
+				parseErr = err
+			}
 		}
-		if err != nil {
-			return scheduler.Draft{}, fmt.Errorf("at_local 格式不对：%v", err)
+		if parseErr != nil {
+			if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(v.AtLocal)); err == nil {
+				t = parsed.In(loc)
+				parseErr = nil
+			}
+		}
+		if parseErr != nil {
+			return scheduler.Draft{}, fmt.Errorf("at_local 格式不对：%v", parseErr)
 		}
 		spec.AtLocal = t
 	case scheduler.Weekly:
@@ -215,7 +237,7 @@ func parseScheduleDraft(a json.RawMessage) (scheduler.Draft, error) {
 	if v.Enabled != nil {
 		en = *v.Enabled
 	}
-	return scheduler.Draft{ID: v.ID, Title: v.Title, Prompt: v.Prompt, Spec: spec, Overlap: v.Overlap, Enabled: en}, nil
+	return scheduler.Draft{ID: id, Title: v.Title, Prompt: v.Prompt, Spec: spec, Overlap: v.Overlap, Enabled: en}, nil
 }
 
 func (b *Bot) scheduleTools() []onefrog.Tool {

@@ -2,13 +2,44 @@ import Foundation
 
 /// 后端事件的数据形状很多（消息、任务、审批、agent 步骤……），统一解析成这个轻量的 JSON 值，
 /// 再按需取字段。取不到的字段返回空值而不是崩溃，和网页版 `d.xxx` 的宽松读取一致。
-enum JSON: Equatable, Hashable {
+enum JSON: Equatable, Hashable, Codable {
     case null
     case boolean(Bool)
     case number(Double)
     case text(String)
     case list([JSON])
     case dict([String: JSON])
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() {
+            self = .null
+        } else if let b = try? c.decode(Bool.self) {
+            self = .boolean(b)
+        } else if let n = try? c.decode(Double.self) {
+            self = .number(n)
+        } else if let s = try? c.decode(String.self) {
+            self = .text(s)
+        } else if let a = try? c.decode([JSON].self) {
+            self = .list(a)
+        } else if let d = try? c.decode([String: JSON].self) {
+            self = .dict(d)
+        } else {
+            self = .null
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .boolean(let b): try c.encode(b)
+        case .number(let n): try c.encode(n)
+        case .text(let s): try c.encode(s)
+        case .list(let a): try c.encode(a)
+        case .dict(let d): try c.encode(d)
+        }
+    }
 
     init(any: Any?) {
         switch any {

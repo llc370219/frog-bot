@@ -48,6 +48,7 @@ coverage/
 .vscode/
 .gradle/
 .build/
+xcuserdata/
 android/local.properties
 *.jks
 *.keystore

@@ -29,6 +29,8 @@ final class ServerEntry: Identifiable {
         id = config.id
         self.config = config
         client = ServerClient(config: config)
+        // Local-First：冷启动立即从本机缓存恢复上次的设备和 Bot 列表，零白屏秒开
+        devices = LocalCacheStore.shared.loadDevices(serverID: config.id)
     }
 
     var name: String { config.name }
@@ -50,11 +52,16 @@ enum Prefs {
     static let notifyTask = "pref.notify.task"
     static let notifyReply = "pref.notify.reply"
     static let appBadge = "pref.appBadge"
+    static let developerMode = "pref.developerMode"
+    static let sshEnabled = "pref.developer.sshEnabled"
+    static let sshFontSize = "pref.developer.sshFontSize"
+    static let sshKeepAwake = "pref.developer.sshKeepAwake"
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
             appearance: "system",
             notifyApproval: true, notifyTask: true, notifyReply: true, appBadge: true,
+            developerMode: false, sshEnabled: false, sshFontSize: 13.0, sshKeepAwake: true,
         ])
     }
 
@@ -108,6 +115,8 @@ final class AppModel {
 
     /// 会话：一旦打开就一直连着（后台任务的进展和审批都能及时提醒）
     @ObservationIgnored private(set) var sessions: [BotRef: BotSession] = [:]
+    /// 每台服务器共享的工作台数据层（Coding / 日程 / 项目 / 用量）
+    @ObservationIgnored private var workspaces: [UUID: HostWorkspaceStore] = [:]
     /// 最多同时保持的事件流连接数
     private let maxSessions = 48
 
@@ -123,13 +132,31 @@ final class AppModel {
         if let key = UserDefaults.standard.string(forKey: Self.selectionKey) {
             selection = BotRef(key: key)
         }
-        for s in servers { wire(s) }
+        for s in servers {
+            // 若本地已有缓存设备列表，立即初始化会话并从本地快照恢复聊天记录与最后消息预览
+            if !s.devices.isEmpty {
+                hydrateCachedSessions(s)
+            }
+            wire(s)
+        }
         relay.attach(self)
     }
 
     var totalUnread: Int { unread.values.reduce(0, +) }
 
     func server(_ id: UUID) -> ServerEntry? { servers.first { $0.id == id } }
+
+    /// 当前优先使用的服务器（优先在线，否则取第一台）
+    var primaryServer: ServerEntry? {
+        servers.first(where: \.isOnline) ?? servers.first
+    }
+
+    func workspace(for server: ServerEntry) -> HostWorkspaceStore {
+        if let existing = workspaces[server.id] { return existing }
+        let created = HostWorkspaceStore(server: server)
+        workspaces[server.id] = created
+        return created
+    }
 
     func session(_ ref: BotRef) -> BotSession? { sessions[ref] }
 
@@ -171,9 +198,15 @@ final class AppModel {
                 let bots: [BotProfile] = try await s.client.get("/api/bots")
                 groups = [DeviceGroup(id: "local", name: s.name, online: true, bots: bots)]
             }
-            s.devices = groups
+            if s.devices != groups {
+                s.devices = groups
+            }
+            LocalCacheStore.shared.saveDevices(groups, serverID: s.id)
             s.status = .online
             syncSessions(s)
+            if let ws = workspaces[s.id], !ws.pendingOutbox.isEmpty {
+                Task { await ws.flushPendingOutbox() }
+            }
             // 选中的 Bot 不在了（或者还没选过）才换一个；别的服务器还没刷新时不要误判
             if let sel = selection {
                 if sel.server == s.id && !exists(sel) || server(sel.server) == nil { selectFirst() }
@@ -201,6 +234,21 @@ final class AppModel {
                     selection = BotRef(server: s.id, device: g.id, bot: b.id)
                     return
                 }
+            }
+        }
+    }
+
+    /// 冷启动时从缓存设备列表预先创建 BotSession（不立刻发流请求，等 refresh 在线后再连），
+    /// 让首页 Bot 列表、最后一条消息、时间与点击进入历史聊天实现 0ms 秒开。
+    private func hydrateCachedSessions(_ s: ServerEntry) {
+        for g in s.devices {
+            for b in g.bots {
+                let ref = BotRef(server: s.id, device: g.id, bot: b.id)
+                guard sessions[ref] == nil, sessions.count < maxSessions || ref == selection else { continue }
+                let deviceName = g.id == "local" ? s.name : g.name
+                let session = BotSession(ref: ref, profile: b, deviceName: deviceName, server: s)
+                session.onNews = { [weak self] sess, text, kind in self?.handleNews(sess, text, kind) }
+                sessions[ref] = session
             }
         }
     }
@@ -233,6 +281,7 @@ final class AppModel {
             sessions[ref]?.stop()
             sessions[ref] = nil
             unread[ref] = nil
+            LocalCacheStore.shared.deleteBotSession(ref: ref)
         }
     }
 
@@ -361,6 +410,8 @@ final class AppModel {
             sessions[ref] = nil
             unread[ref] = nil
         }
+        workspaces[s.id] = nil
+        LocalCacheStore.shared.clearServer(s.id)
         let client = s.client
         Task {
             if !s.config.isTunneled {
@@ -475,9 +526,12 @@ final class AppModel {
 
     @ObservationIgnored private var backgroundAt: Date?
 
-    /// 退到后台：互联暂停（马上通知各服务器）；事件流交给系统挂起，回来再接上
+    /// 退到后台：刷盘持久化所有缓存快照与草稿；互联暂停；事件流交给系统挂起
     func enterBackground() {
         backgroundAt = Date()
+        for sess in sessions.values { sess.persistSnapshot() }
+        for ws in workspaces.values { ws.persistSnapshot() }
+        LocalCacheStore.shared.flushAll()
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask(withName: "relay-pause") {
             UIApplication.shared.endBackgroundTask(bg)

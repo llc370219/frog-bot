@@ -35,7 +35,7 @@ const (
 // DefaultE2EERelayURL 是内置的开箱即用公网零知识盲中继地址。
 // 可在编译时通过 -ldflags "-X frogbot/internal/remote.DefaultE2EERelayURL=..."
 // 或运行时通过环境变量 FROGBOT_DEFAULT_RELAY_URL 覆盖。
-var DefaultE2EERelayURL = "wss://relay.632219.xyz/ws"
+var DefaultE2EERelayURL = "wss://relay.632219.xyz:63221/ws"
 
 // ResolveDefaultE2EERelayURL 返回当前生效的内置默认盲中继地址。
 func ResolveDefaultE2EERelayURL(override string) string {
@@ -80,41 +80,43 @@ type PublicDevice struct {
 }
 
 type Config struct {
-	Mode           string         `json:"mode"`
-	RealityListen  string         `json:"reality_listen"`
-	P2PListen      string         `json:"p2p_listen"`
-	RelayAddr      string         `json:"relay_addr,omitempty"`
-	RelayToken     string         `json:"relay_token,omitempty"`
-	E2EERelayURL   string         `json:"e2ee_relay_url,omitempty"`
-	E2EERelayToken string         `json:"e2ee_relay_token,omitempty"`
-	E2EELANListen  string         `json:"e2ee_lan_listen,omitempty"`
-	PublicHost     string         `json:"public_host"`
-	SNI            string         `json:"sni"`
-	CamouflageDest string         `json:"camouflage_dest,omitempty"`
-	ServerName     string         `json:"server_name"`
-	RealityPrivKey string         `json:"reality_priv_key"`
-	RealityPubKey  string         `json:"reality_pub_key"`
-	RealityShortID string         `json:"reality_short_id"`
-	P2PPrivKey     string         `json:"p2p_priv_key"`
-	P2PPubKey      string         `json:"p2p_pub_key"`
-	Devices        []PairedDevice `json:"devices"`
+	Mode              string         `json:"mode"`
+	RealityListen     string         `json:"reality_listen"`
+	P2PListen         string         `json:"p2p_listen"`
+	RelayAddr         string         `json:"relay_addr,omitempty"`
+	RelayToken        string         `json:"relay_token,omitempty"`
+	E2EERelayURL      string         `json:"e2ee_relay_url,omitempty"`
+	E2EERelayToken    string         `json:"e2ee_relay_token,omitempty"`
+	E2EELANListen     string         `json:"e2ee_lan_listen,omitempty"`
+	E2EERoutePriority string         `json:"e2ee_route_priority,omitempty"` // "relay" (default: public relay first, LAN secondary) | "lan"
+	PublicHost        string         `json:"public_host"`
+	SNI               string         `json:"sni"`
+	CamouflageDest    string         `json:"camouflage_dest,omitempty"`
+	ServerName        string         `json:"server_name"`
+	RealityPrivKey    string         `json:"reality_priv_key"`
+	RealityPubKey     string         `json:"reality_pub_key"`
+	RealityShortID    string         `json:"reality_short_id"`
+	P2PPrivKey        string         `json:"p2p_priv_key"`
+	P2PPubKey         string         `json:"p2p_pub_key"`
+	Devices           []PairedDevice `json:"devices"`
 
 	// 兼容旧版配置文件平滑升级
 	LegacyDirectListen string `json:"direct_listen,omitempty"`
 }
 
 type SaveInput struct {
-	Mode           string `json:"mode"`
-	RealityListen  string `json:"reality_listen"`
-	P2PListen      string `json:"p2p_listen"`
-	RelayAddr      string `json:"relay_addr"`
-	RelayToken     string `json:"relay_token"`
-	E2EERelayURL   string `json:"e2ee_relay_url"`
-	E2EERelayToken string `json:"e2ee_relay_token"`
-	E2EELANListen  string `json:"e2ee_lan_listen"`
-	PublicHost     string `json:"public_host"`
-	SNI            string `json:"sni"`
-	ServerName     string `json:"server_name"`
+	Mode              string `json:"mode"`
+	RealityListen     string `json:"reality_listen"`
+	P2PListen         string `json:"p2p_listen"`
+	RelayAddr         string `json:"relay_addr"`
+	RelayToken        string `json:"relay_token"`
+	E2EERelayURL      string `json:"e2ee_relay_url"`
+	E2EERelayToken    string `json:"e2ee_relay_token"`
+	E2EELANListen     string `json:"e2ee_lan_listen"`
+	E2EERoutePriority string `json:"e2ee_route_priority,omitempty"`
+	PublicHost        string `json:"public_host"`
+	SNI               string `json:"sni"`
+	ServerName        string `json:"server_name"`
 }
 
 type StatusView struct {
@@ -133,6 +135,7 @@ type StatusView struct {
 	UsingDefaultRelay bool           `json:"using_default_relay"`
 	E2EELANListen     string         `json:"e2ee_lan_listen"`
 	E2EELANAddr       string         `json:"e2ee_lan_addr,omitempty"`
+	E2EERoutePriority string         `json:"e2ee_route_priority,omitempty"`
 	RelayConnected    bool           `json:"relay_connected"`
 	RelayError        string         `json:"relay_error,omitempty"`
 	PublicHost        string         `json:"public_host"`
@@ -226,6 +229,7 @@ func (m *Manager) loadConfig() {
 	if cfg.E2EELANListen == "" {
 		cfg.E2EELANListen = ":8089"
 	}
+	cfg.E2EERoutePriority = NormalizeRoutePriority(cfg.E2EERoutePriority)
 	if cfg.RealityListen == "" {
 		if cfg.LegacyDirectListen != "" {
 			cfg.RealityListen = cfg.LegacyDirectListen
@@ -358,6 +362,33 @@ func (m *Manager) effectiveE2EERelayLocked() (relayURL, relayToken string, using
 	return "", "", false
 }
 
+// internalDial creates an in-memory pipe connection into Manager's internal HTTP server
+// tagged with devID so tunneled WebSocket upgrades (e.g. `/api/v2/ws`) flow cleanly through
+// tunnelHTTPHandler() with full device verification and revocation enforcement.
+func (m *Manager) internalDial(devID string) (net.Conn, error) {
+	c1, c2 := net.Pipe()
+	tc := &taggedConn{Conn: c2, devID: devID, closed: make(chan struct{})}
+	if !m.internalLn.Push(tc) {
+		_ = c1.Close()
+		return nil, errors.New("内部隧道服务已关闭")
+	}
+	return c1, nil
+}
+
+// ServeDirectWS serves direct E2EE WebSocket connections on the main HTTP server (e.g.
+// `GET /api/v2/e2ee/ws` behind Caddy/Nginx HTTPS 443), allowing DIY domain/VPS deployments
+// to accept zero-relay E2EE clients without opening a second port.
+func (m *Manager) ServeDirectWS(w http.ResponseWriter, r *http.Request) {
+	m.mu.RLock()
+	inb := m.e2eeInb
+	m.mu.RUnlock()
+	if inb == nil {
+		http.Error(w, "E2EE 远程连接未启用", http.StatusServiceUnavailable)
+		return
+	}
+	inb.ServeDirectWS(w, r)
+}
+
 func (m *Manager) applyRuntimeLocked() error {
 	m.stopRuntimeLocked()
 	switch m.cfg.Mode {
@@ -366,13 +397,19 @@ func (m *Manager) applyRuntimeLocked() error {
 
 	case ModeE2EE:
 		effRelayURL, effRelayToken, _ := m.effectiveE2EERelayLocked()
+		dialRelayURL := effRelayURL
+		if isSelfDirectWSSURL(effRelayURL) {
+			// 自有域名反代到本机 /api/v2/e2ee/ws：本机就是直连服务端，无需向外拨号中继
+			dialRelayURL = ""
+		}
 		inb, err := startE2EEInbound(
 			m.cfg.P2PPrivKey,
 			m.cfg.P2PPubKey,
-			effRelayURL,
+			dialRelayURL,
 			effRelayToken,
 			m.cfg.E2EELANListen,
 			m.tunnelHTTPHandler(),
+			m.internalDial,
 			m.e2eeDialer,
 		)
 		if err != nil {
@@ -483,6 +520,9 @@ func (m *Manager) UpdateConfig(in SaveInput) (StatusView, error) {
 			m.cfg.E2EELANListen = normalizeListenAddr(v, ":8089")
 		}
 	}
+	if v := strings.TrimSpace(in.E2EERoutePriority); v != "" {
+		m.cfg.E2EERoutePriority = NormalizeRoutePriority(v)
+	}
 	m.cfg.PublicHost = cleanHostInput(in.PublicHost)
 	if sni := cleanHostInput(in.SNI); sni != "" {
 		m.cfg.SNI = sni
@@ -518,6 +558,59 @@ func (m *Manager) Status() StatusView {
 	return m.statusLocked()
 }
 
+func isSelfDirectWSSURL(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if !strings.Contains(s, "://") {
+		s = "wss://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	p := strings.TrimRight(strings.ToLower(u.Path), "/")
+	return p == "/api/v2/e2ee/ws"
+}
+
+func isPublicAdvertiseHost(host string) bool {
+	h := strings.TrimSpace(strings.Trim(host, "[]"))
+	if h == "" {
+		return false
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+			return false
+		}
+		if ip4 := ip.To4(); ip4 != nil && ip4[0] == 100 && (ip4[1]&0xc0) == 64 {
+			return false
+		}
+		return true
+	}
+	lh := strings.ToLower(h)
+	if lh == "localhost" || strings.HasSuffix(lh, ".localhost") ||
+		strings.HasSuffix(lh, ".local") || strings.HasSuffix(lh, ".lan") ||
+		strings.HasSuffix(lh, ".internal") || strings.HasSuffix(lh, ".home.arpa") {
+		return false
+	}
+	return strings.Contains(lh, ".")
+}
+
+func (m *Manager) effectiveDirectAddrLocked(lanPort int, detected string) (addr string, isPublic bool) {
+	if lanPort <= 0 {
+		return "", false
+	}
+	host := m.cfg.PublicHost
+	if host == "" {
+		host = detected
+	}
+	if host == "" {
+		return "", false
+	}
+	return net.JoinHostPort(host, fmt.Sprintf("%d", lanPort)), isPublicAdvertiseHost(host)
+}
+
 func (m *Manager) statusLocked() StatusView {
 	detected := detectAdvertiseIP()
 	devs := make([]PublicDevice, 0, len(m.cfg.Devices))
@@ -538,6 +631,7 @@ func (m *Manager) statusLocked() StatusView {
 	}
 	defaultRelay := ResolveDefaultE2EERelayURL(m.opts.DefaultRelayURL)
 	effRelayURL, _, usingDefault := m.effectiveE2EERelayLocked()
+	routePriority := NormalizeRoutePriority(m.cfg.E2EERoutePriority)
 	view := StatusView{
 		Mode:              m.cfg.Mode,
 		RealityListen:     m.cfg.RealityListen,
@@ -550,6 +644,7 @@ func (m *Manager) statusLocked() StatusView {
 		EffectiveRelayURL: effRelayURL,
 		UsingDefaultRelay: usingDefault,
 		E2EELANListen:     m.cfg.E2EELANListen,
+		E2EERoutePriority: routePriority,
 		PublicHost:        m.cfg.PublicHost,
 		SNI:               m.cfg.SNI,
 		ServerName:        m.cfg.ServerName,
@@ -569,32 +664,42 @@ func (m *Manager) statusLocked() StatusView {
 		}
 		if m.e2eeInb != nil {
 			hasRelay, relayOK, relayErr, lanPort := m.e2eeInb.Status()
+			selfDirectWSS := isSelfDirectWSSURL(effRelayURL)
+			directAddr, directIsPublic := m.effectiveDirectAddrLocked(lanPort, detected)
 			view.Ready = true
-			view.RelayConnected = relayOK
+			view.RelayConnected = relayOK || selfDirectWSS
 			view.RelayError = relayErr
-			if lanPort > 0 && detected != "" {
-				view.E2EELANAddr = net.JoinHostPort(detected, fmt.Sprintf("%d", lanPort))
-			}
+			view.E2EELANAddr = directAddr
 			relayLabel := "官方加密中继"
 			if !usingDefault {
 				relayLabel = "私有加密中继"
 			}
 			switch {
-			case hasRelay && relayOK && view.E2EELANAddr != "":
-				view.StatusText = fmt.Sprintf("公网已就绪（%s）· 同 Wi-Fi 自动局域网直连", relayLabel)
+			case selfDirectWSS && directAddr != "":
+				view.StatusText = fmt.Sprintf("自有域名直连已就绪（E2EE · %s）· 次选 %s", effRelayURL, directAddr)
+			case selfDirectWSS:
+				view.StatusText = fmt.Sprintf("自有域名直连已就绪（E2EE · %s）", effRelayURL)
+			case hasRelay && relayOK && directAddr != "":
+				if routePriority == RoutePriorityLAN {
+					view.StatusText = fmt.Sprintf("局域网优先 · 公网回退（%s）", relayLabel)
+				} else {
+					view.StatusText = fmt.Sprintf("公网已就绪（%s为主）· 次选局域网直连", relayLabel)
+				}
 			case hasRelay && relayOK:
 				view.StatusText = fmt.Sprintf("公网已就绪（%s · 端到端加密）", relayLabel)
-			case hasRelay && relayErr != "" && view.E2EELANAddr != "":
-				view.StatusText = fmt.Sprintf("局域网已就绪 · 公网中继重连中（%s）", relayErr)
+			case hasRelay && relayErr != "" && directAddr != "":
+				view.StatusText = fmt.Sprintf("次选局域网已就绪 · 公网中继重连中（%s）", relayErr)
 			case hasRelay && relayErr != "":
 				view.StatusText = fmt.Sprintf("正在重连公网中继（%s）", relayErr)
 			case hasRelay:
 				view.StatusText = fmt.Sprintf("正在连接%s…", relayLabel)
-			case view.E2EELANAddr != "":
-				view.StatusText = fmt.Sprintf("仅局域网直连 · %s", view.E2EELANAddr)
+			case directAddr != "" && directIsPublic:
+				view.StatusText = fmt.Sprintf("独立公网直连就绪（E2EE · %s）", directAddr)
+			case directAddr != "":
+				view.StatusText = fmt.Sprintf("仅局域网直连（E2EE · %s）", directAddr)
 			default:
 				view.Ready = false
-				view.StatusText = "请开启公网中继或局域网直连"
+				view.StatusText = "请开启公网中继或直连端口"
 			}
 		}
 
@@ -676,25 +781,20 @@ func (m *Manager) CreatePair() (PairResponse, error) {
 		}
 		effRelayURL, effRelayToken, _ := m.effectiveE2EERelayLocked()
 		_, _, _, lanPort := m.e2eeInb.Status()
-		lanAddr := ""
-		if lanPort > 0 {
-			lanIP := m.cfg.PublicHost
-			if lanIP == "" {
-				lanIP = detectAdvertiseIP()
-			}
-			if lanIP != "" {
-				lanAddr = net.JoinHostPort(lanIP, fmt.Sprintf("%d", lanPort))
-			}
+		lanAddr, _ := m.effectiveDirectAddrLocked(lanPort, detectAdvertiseIP())
+		if effRelayURL == "" && lanAddr == "" {
+			return PairResponse{}, errors.New("请先启用公网中继或直连监听端口")
 		}
 		uri = BuildE2EEURI(E2EEClientOptions{
-			PeerIDHex:    dev.PeerID,
-			PeerPSKHex:   dev.PeerPSK,
-			HostID:       m.e2eeInb.hostID,
-			ServerPubB64: m.cfg.P2PPubKey,
-			RelayURL:     effRelayURL,
-			RelayToken:   effRelayToken,
-			LANAddr:      lanAddr,
-			ServerName:   m.cfg.ServerName,
+			PeerIDHex:     dev.PeerID,
+			PeerPSKHex:    dev.PeerPSK,
+			HostID:        m.e2eeInb.hostID,
+			ServerPubB64:  m.cfg.P2PPubKey,
+			RelayURL:      effRelayURL,
+			RelayToken:    effRelayToken,
+			LANAddr:       lanAddr,
+			RoutePriority: NormalizeRoutePriority(m.cfg.E2EERoutePriority),
+			ServerName:    m.cfg.ServerName,
 		})
 
 	case ModeReality:
