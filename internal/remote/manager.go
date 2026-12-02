@@ -35,7 +35,7 @@ const (
 // DefaultE2EERelayURL 是内置的开箱即用公网零知识盲中继地址。
 // 可在编译时通过 -ldflags "-X frogbot/internal/remote.DefaultE2EERelayURL=..."
 // 或运行时通过环境变量 FROGBOT_DEFAULT_RELAY_URL 覆盖。
-var DefaultE2EERelayURL = "wss://relay.632219.xyz:63221/ws"
+var DefaultE2EERelayURL = "wss://relay.632219.xyz/ws"
 
 // ResolveDefaultE2EERelayURL 返回当前生效的内置默认盲中继地址。
 func ResolveDefaultE2EERelayURL(override string) string {

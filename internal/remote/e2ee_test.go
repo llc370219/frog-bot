@@ -150,7 +150,7 @@ func TestE2EEBlindRelayEndToEndAndZeroKnowledgeAndRevocation(t *testing.T) {
 }
 
 func TestE2EEAutoEnableOutOfBoxAndOptOut(t *testing.T) {
-	if DefaultE2EERelayURL != "wss://relay.632219.xyz:63221/ws" {
+	if DefaultE2EERelayURL != "wss://relay.632219.xyz/ws" {
 		t.Fatalf("unexpected DefaultE2EERelayURL: %q", DefaultE2EERelayURL)
 	}
 	dir := t.TempDir()
@@ -198,7 +198,7 @@ func TestE2EEAutoEnableOutOfBoxAndOptOut(t *testing.T) {
 		}
 	}()
 	st := mgr.Status()
-	if st.Mode != ModeE2EE || !st.UsingDefaultRelay || st.EffectiveRelayURL != "wss://relay.632219.xyz:63221/ws" {
+	if st.Mode != ModeE2EE || !st.UsingDefaultRelay || st.EffectiveRelayURL != "wss://relay.632219.xyz/ws" {
 		t.Fatalf("expected auto-enabled ModeE2EE with built-in default relay immediately on first launch, got %+v", st)
 	}
 
@@ -225,8 +225,8 @@ func TestE2EEAutoEnableOutOfBoxAndOptOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseE2EEURI: %v", err)
 	}
-	if opts.RelayURL != "wss://relay.632219.xyz:63221/ws" {
-		t.Fatalf("expected pairing URI relay=wss://relay.632219.xyz:63221/ws, got %q", opts.RelayURL)
+	if opts.RelayURL != "wss://relay.632219.xyz/ws" {
+		t.Fatalf("expected pairing URI relay=wss://relay.632219.xyz/ws, got %q", opts.RelayURL)
 	}
 
 	// 2. Explicit opt-out (`mode: "off"`) MUST persist across restarts even when AutoEnableE2EE=true
