@@ -13,6 +13,7 @@ struct ChannelsPane: View {
     @State private var editing: String?
     @State private var busy = false
     @State private var message: (String, Bool)?
+    @State private var showingModelPicker = false
 
     private var workspace: MacHostWorkspaceStore {
         model.workspace(for: session.server)
@@ -23,38 +24,6 @@ struct ChannelsPane: View {
         return (workspace.agy.status?.agents ?? []).filter {
             $0.installed && supported.contains($0.id.lowercased())
         }
-    }
-
-    private func brainAgentMeta(_ id: String) -> AgyAgentCLI? {
-        workspace.agy.status?.agents?.first { $0.id.lowercased() == id.lowercased() }
-    }
-
-    private func brainModelOptions(for cliID: String, current: String) -> [AgyModelOption] {
-        var list: [AgyModelOption] = [AgyModelOption(id: "", name: "默认模型")]
-        var seen = Set<String>([""])
-        for m in brainAgentMeta(cliID)?.models ?? [] {
-            let cleanID = m.id.trimmingCharacters(in: .whitespacesAndNewlines)
-            if cleanID.isEmpty || cleanID.lowercased() == "default" { continue }
-            if seen.insert(cleanID).inserted {
-                list.append(AgyModelOption(id: cleanID, name: m.name.isEmpty ? cleanID : m.name))
-            }
-        }
-        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cur.isEmpty && cur.lowercased() != "default" && !seen.contains(cur) {
-            list.append(AgyModelOption(id: cur, name: cur))
-        }
-        return list
-    }
-
-    private func brainEffortOptions(for cliID: String, current: String) -> [String] {
-        let defaults = ["low", "medium", "high", "xhigh", "max"]
-        var list = brainAgentMeta(cliID)?.efforts ?? defaults
-        if list.isEmpty { list = defaults }
-        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !cur.isEmpty && cur != "default" && !list.contains(cur) {
-            list.append(cur)
-        }
-        return [""] + list
     }
 
     private var dirty: Bool { draft != nil && draft != saved }
@@ -99,7 +68,7 @@ struct ChannelsPane: View {
                 VStack(spacing: 8) {
                     Image(systemName: "powerplug").font(.system(size: 22)).foregroundStyle(Theme.fg4)
                     Text("还没有 API 渠道").font(.system(size: 13, weight: .medium))
-                    Text("添加服务商或本地模型接口，也可以直接下方切换「CLI 大脑模式」免 API Key 使用。").font(.system(size: 12)).foregroundStyle(Theme.fg3)
+                    Text("添加服务商或本地模型接口，也可以在下方切换为「CLI」模式。").font(.system(size: 12)).foregroundStyle(Theme.fg3)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
@@ -119,7 +88,7 @@ struct ChannelsPane: View {
 
     @ViewBuilder
     private func routes(_ s: APISettings) -> some View {
-        GroupHeader(text: "「\(session.profile.name)」的聊天大脑与模型")
+        GroupHeader(text: "「\(session.profile.name)」的 Bot 设置")
         FormGroup {
             FormRow(title: "工作模式") {
                 Picker("", selection: Binding(
@@ -127,96 +96,102 @@ struct ChannelsPane: View {
                     set: { mode in
                         draft?.chat_engine = mode
                         if mode == "cli", (draft?.chat_cli ?? "").isEmpty {
-                            draft?.chat_cli = "agy"
+                            draft?.chat_cli = installedBrainCLIs.first?.id ?? "agy"
                         }
                         message = nil
                     }
                 )) {
-                    Text("API 模型").tag("api")
-                    Text("CLI 大脑（免 Key）").tag("cli")
+                    Text("API").tag("api")
+                    Text("CLI").tag("cli")
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 220)
+                .frame(width: 180)
             }
             if s.isCLIBrain {
                 let installedCLIs = installedBrainCLIs
                 let currentCLI = s.brainCLIID
-                let cliChoices: [(id: String, name: String)] = {
-                    var res: [(id: String, name: String)] = installedCLIs.map { (id: $0.id, name: "\($0.name) (\($0.id))") }
-                    if !res.contains(where: { $0.id.lowercased() == currentCLI }) {
-                        let fallbackName = CodingAgentMeta.displayName(currentCLI)
-                        res.append((id: currentCLI, name: installedCLIs.isEmpty ? "\(fallbackName) (\(currentCLI))" : "\(fallbackName)（未安装）"))
-                    }
-                    return res
-                }()
-                let currentModel: String = {
-                    let m = (s.chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    return m.lowercased() == "default" ? "" : m
-                }()
-                let modelChoices = brainModelOptions(for: currentCLI, current: currentModel)
-                let effortChoices = brainEffortOptions(for: currentCLI, current: s.brainEffort)
+                let activeCLI = installedCLIs.first(where: { $0.id.lowercased() == currentCLI.lowercased() }) ?? installedCLIs.first
+                let summary = CodingAgentMeta.modelSummary(
+                    agentID: activeCLI?.id ?? currentCLI,
+                    models: activeCLI?.models ?? [],
+                    modelID: s.chat_cli_model ?? "",
+                    effortRaw: s.brainEffort
+                )
 
                 RowDivider()
-                FormRow(title: "大脑 CLI") {
-                    Picker("", selection: Binding(
-                        get: { currentCLI },
-                        set: { nextCLI in
-                            draft?.chat_cli = nextCLI
-                            draft?.chat_cli_model = ""
-                            draft?.chat_cli_effort = ""
-                            message = nil
+                if installedCLIs.isEmpty {
+                    FormRow(title: "CLI") {
+                        Text("主机未检测到可用 CLI").font(.system(size: 12)).foregroundStyle(Theme.fg3)
+                    }
+                } else {
+                    FormRow(title: "CLI") {
+                        Picker("", selection: Binding(
+                            get: { activeCLI?.id ?? currentCLI },
+                            set: { nextCLI in
+                                draft?.chat_cli = nextCLI
+                                draft?.chat_cli_model = ""
+                                draft?.chat_cli_effort = ""
+                                message = nil
+                            }
+                        )) {
+                            ForEach(installedCLIs) { item in
+                                Text(item.name).tag(item.id)
+                            }
                         }
-                    )) {
-                        ForEach(cliChoices, id: \.id) { item in
-                            Text(item.name).tag(item.id)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    RowDivider()
+                    FormRow(title: "模型与思考强度") {
+                        Button {
+                            showingModelPicker = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                MacModelSummaryPill(modelName: summary.modelName, effort: summary.effort)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(Theme.fg4)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(Theme.s2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $showingModelPicker, arrowEdge: .trailing) {
+                            let targetCLI = activeCLI?.id ?? currentCLI
+                            MacCodingModelPickerPopover(
+                                agentID: targetCLI,
+                                agentName: activeCLI?.name ?? CodingAgentMeta.displayName(targetCLI),
+                                models: activeCLI?.models ?? [],
+                                currentModelID: s.chat_cli_model ?? "",
+                                currentEffort: CodingEffortLevel.from(s.brainEffort),
+                                allowDefault: true
+                            ) { modelID, effort in
+                                draft?.chat_cli_model = modelID ?? ""
+                                draft?.chat_cli_effort = effort?.rawValue ?? ""
+                                message = nil
+                            }
                         }
                     }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                RowDivider()
-                FormRow(title: "模型") {
-                    Picker("", selection: Binding(
-                        get: { currentModel },
-                        set: { draft?.chat_cli_model = $0; message = nil }
-                    )) {
-                        ForEach(modelChoices) { opt in
-                            Text(opt.name).tag(opt.id)
-                        }
+                    RowDivider()
+                    FormRow(title: "失败自动降级 API") {
+                        Toggle("", isOn: Binding(
+                            get: { s.chat_cli_fallback_api ?? false },
+                            set: { draft?.chat_cli_fallback_api = $0; message = nil }
+                        ))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .disabled(s.channels.isEmpty)
                     }
-                    .labelsHidden()
-                    .frame(maxWidth: 240)
-                }
-                RowDivider()
-                FormRow(title: "思考力度") {
-                    Picker("", selection: Binding(
-                        get: { s.brainEffort },
-                        set: { draft?.chat_cli_effort = $0; message = nil }
-                    )) {
-                        ForEach(effortChoices, id: \.self) { eff in
-                            Text(BotControlAgentSection.effortDisplayLabel(eff)).tag(eff)
-                        }
+                    RowDivider()
+                    FormRow(title: "会话") {
+                        Button("重置会话") { resetBrainSession() }
+                            .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
+                            .disabled(busy)
                     }
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                RowDivider()
-                FormRow(title: "失败自动降级 API") {
-                    Toggle("", isOn: Binding(
-                        get: { s.chat_cli_fallback_api ?? false },
-                        set: { draft?.chat_cli_fallback_api = $0; message = nil }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .labelsHidden()
-                    .disabled(s.channels.isEmpty)
-                }
-                RowDivider()
-                FormRow(title: "大脑会话") {
-                    Button("重置大脑会话") { resetBrainSession() }
-                        .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
-                        .disabled(busy)
                 }
             } else if !s.channels.isEmpty {
                 RowDivider()
@@ -224,12 +199,12 @@ struct ChannelsPane: View {
             }
             if !s.channels.isEmpty {
                 RowDivider()
-                FormRow(title: "任务模型（Agent API）") { RoutePicker(settings: s, chat: false, draft: $draft) }
+                FormRow(title: "任务模型") { RoutePicker(settings: s, chat: false, draft: $draft) }
             }
         }
         Caption(text: s.isCLIBrain
-            ? "CLI 大脑模式直接复用本机已登录的官方 CLI 进行对话、管理目标与派发后台 Agent，无需填写 API Key。"
-            : "聊天模型负责回话和派活；任务模型给后台任务用。接口由服务器访问，localhost 指的是「\(session.deviceName)」本身。")
+            ? "CLI 模式直接复用本机已登录的官方 CLI 进行对话、管理目标与派发外部 Agent。"
+            : "聊天模型负责对话和调度；任务模型给后台任务使用。接口由服务器访问，localhost 指的是「\(session.deviceName)」本身。")
     }
 
     private var footer: some View {
@@ -272,7 +247,7 @@ struct ChannelsPane: View {
         Task {
             do {
                 try await session.resetBrain()
-                message = ("已重置大脑会话并刷新静态记忆快照。", false)
+                message = ("已重置会话。", false)
             } catch {
                 message = (error.localizedDescription, true)
             }
@@ -281,8 +256,8 @@ struct ChannelsPane: View {
     }
 
     private func load() async {
-        if workspace.agy.status == nil && session.server.isOnline {
-            await workspace.agy.loadAll()
+        if session.server.isOnline {
+            await workspace.agy.refreshStatus()
         }
         do {
             var s = try await session.loadSettings()

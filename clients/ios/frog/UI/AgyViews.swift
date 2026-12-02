@@ -147,6 +147,10 @@ enum CodingAgentMeta {
                 return [.low, .medium, .high]
             }
             return [.low, .medium, .high, .xhigh]
+        case "grok":
+            return [.low, .medium, .high]
+        case "pi":
+            return [.low, .medium, .high, .xhigh, .max]
         default:
             return []
         }
@@ -199,6 +203,55 @@ enum CodingAgentMeta {
             }
             return fam
         }
+    }
+
+    static func effortAccentColor(for level: CodingEffortLevel) -> Color {
+        switch level {
+        case .low: return Color(red: 0.85, green: 0.16, blue: 0.22)
+        case .medium: return Color(red: 0.80, green: 0.12, blue: 0.44)
+        case .high: return Color(red: 0.66, green: 0.10, blue: 0.72)
+        case .xhigh, .max: return Color(red: 0.58, green: 0.08, blue: 0.88)
+        }
+    }
+
+    /// 去除类似 `（自动执行）` / `(agy)` 的括号备注，保持选项名称简洁
+    static func stripParenthetical(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for (open, close) in [("（", "）"), ("(", ")")] {
+            while let start = s.range(of: open), let end = s.range(of: close, range: start.upperBound..<s.endIndex) {
+                s.removeSubrange(start.lowerBound..<end.upperBound)
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 生成 Bot/Coding 通用的「模型家族 + 思考强度」展示摘要
+    static func modelSummary(
+        agentID: String,
+        models: [AgyModelOption],
+        modelID: String,
+        effortRaw: String
+    ) -> (modelName: String, effort: CodingEffortLevel?) {
+        let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normModel = trimmedModel.lowercased() == "default" ? "" : trimmedModel
+        let trimmedEffort = effortRaw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normEffort: CodingEffortLevel? = (trimmedEffort.isEmpty || trimmedEffort == "default")
+            ? nil
+            : CodingEffortLevel.from(trimmedEffort)
+
+        if normModel.isEmpty {
+            return ("默认模型", normEffort)
+        }
+        let families = groupModels(models, agentID: agentID)
+        if let fam = families.first(where: { $0.matches(modelID: normModel) }) {
+            let eff = fam.effort(for: normModel) ?? normEffort
+            return (stripParenthetical(fam.name), eff)
+        }
+        if let parsed = CodingEffortLevel.parseVariant(id: normModel, name: normModel) {
+            return (stripParenthetical(parsed.baseName), parsed.effort)
+        }
+        let directName = models.first(where: { $0.id == normModel })?.name ?? normModel
+        return (stripParenthetical(directName), normEffort)
     }
 }
 
@@ -2394,12 +2447,13 @@ struct CodingSidebarDrawer: View {
 
 // MARK: - Coding 模型与 Effort 推理强度选择面板（对齐原生 CLI Switch Model + Effort 滑轨 + 条件 Fast 模式）
 
-private struct CodingModelPickerSheet: View {
+struct CodingModelPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let agentID: String
     let agentName: String
     let families: [CodingModelFamily]
+    let allowFastMode: Bool
     let onApply: (_ modelID: String?, _ effort: CodingEffortLevel?, _ fastMode: Bool?) -> Void
 
     @State private var searchText = ""
@@ -2413,25 +2467,52 @@ private struct CodingModelPickerSheet: View {
         models: [AgyModelOption],
         currentModelID: String,
         currentEffort: CodingEffortLevel,
-        currentFastMode: Bool,
+        currentFastMode: Bool = false,
+        allowFastMode: Bool = true,
+        allowDefault: Bool = false,
         onApply: @escaping (_ modelID: String?, _ effort: CodingEffortLevel?, _ fastMode: Bool?) -> Void
     ) {
         self.agentID = agentID
         self.agentName = agentName
-        let grouped = CodingAgentMeta.groupModels(models, agentID: agentID)
+        self.allowFastMode = allowFastMode
+        var grouped = CodingAgentMeta.groupModels(models, agentID: agentID)
+        if allowDefault {
+            grouped.removeAll { $0.id.isEmpty || $0.id.lowercased() == "default" }
+            let defaultFamily = CodingModelFamily(
+                id: "",
+                name: "默认模型",
+                effortModelIDs: [:],
+                directModelID: "",
+                supportedEfforts: CodingAgentMeta.defaultEfforts(for: agentID, modelID: "")
+            )
+            grouped.insert(defaultFamily, at: 0)
+        }
+        let normCurrent = currentModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveCurrent = normCurrent.lowercased() == "default" ? "" : normCurrent
+        if !effectiveCurrent.isEmpty && !grouped.contains(where: { $0.matches(modelID: effectiveCurrent) }) {
+            grouped.append(
+                CodingModelFamily(
+                    id: effectiveCurrent,
+                    name: CodingAgentMeta.stripParenthetical(effectiveCurrent),
+                    effortModelIDs: [:],
+                    directModelID: effectiveCurrent,
+                    supportedEfforts: CodingAgentMeta.defaultEfforts(for: agentID, modelID: effectiveCurrent)
+                )
+            )
+        }
         self.families = grouped
         self.onApply = onApply
 
-        let matched = grouped.first(where: { $0.matches(modelID: currentModelID) }) ?? grouped.first
-        self._selectedFamilyID = State(initialValue: matched?.id ?? currentModelID)
-        let rawEffort = matched?.effort(for: currentModelID) ?? currentEffort
+        let matched = grouped.first(where: { $0.matches(modelID: effectiveCurrent) }) ?? grouped.first
+        self._selectedFamilyID = State(initialValue: matched?.id ?? effectiveCurrent)
+        let rawEffort = matched?.effort(for: effectiveCurrent) ?? currentEffort
         let eff: CodingEffortLevel = {
             guard let sup = matched?.supportedEfforts, !sup.isEmpty else { return rawEffort }
             if sup.contains(rawEffort) { return rawEffort }
             return sup.contains(.high) ? .high : (sup.contains(.medium) ? .medium : sup[0])
         }()
         self._selectedEffort = State(initialValue: eff)
-        self._fastMode = State(initialValue: currentFastMode)
+        self._fastMode = State(initialValue: allowFastMode ? currentFastMode : false)
     }
 
     private var selectedFamily: CodingModelFamily? {
@@ -2450,7 +2531,7 @@ private struct CodingModelPickerSheet: View {
     }
 
     private var supportsFast: Bool {
-        CodingAgentMeta.supportsFastMode(agentID: agentID, modelID: resolvedModelID)
+        allowFastMode && CodingAgentMeta.supportsFastMode(agentID: agentID, modelID: resolvedModelID)
     }
 
     private var filteredFamilies: [CodingModelFamily] {
@@ -2655,12 +2736,7 @@ private struct CodingModelPickerSheet: View {
     }
 
     private func effortAccentColor(for level: CodingEffortLevel) -> Color {
-        switch level {
-        case .low: return Color(red: 0.85, green: 0.16, blue: 0.22)
-        case .medium: return Color(red: 0.80, green: 0.12, blue: 0.44)
-        case .high: return Color(red: 0.66, green: 0.10, blue: 0.72)
-        case .xhigh, .max: return Color(red: 0.58, green: 0.08, blue: 0.88)
-        }
+        CodingAgentMeta.effortAccentColor(for: level)
     }
 
     private func effortTrack(options: [CodingEffortLevel]) -> some View {

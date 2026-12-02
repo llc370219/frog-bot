@@ -490,7 +490,7 @@ private struct ServerPane: View {
                         .fixedSize()
                     }
                     RowDivider()
-                    FormRow(title: "聊天大脑 / 模型") {
+                    FormRow(title: "Bot 模型") {
                         Text(chatLabel).foregroundStyle(Theme.fg3).lineLimit(1)
                     }
                     RowDivider()
@@ -498,13 +498,13 @@ private struct ServerPane: View {
                         Text(agentLabel).foregroundStyle(Theme.fg3).lineLimit(1)
                     }
                     RowDivider()
-                    FormRow(title: "大脑与 API 渠道") {
+                    FormRow(title: "Bot 设置与 API 渠道") {
                         Text(settings.map { "\($0.channels.count) 个渠道" } ?? "—").foregroundStyle(Theme.fg3)
                         Button("管理…") { if let r = selectedRef { go(.channels(r)) } }
                             .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
                     }
                 }
-                Caption(text: "API 渠道整台设备共用；聊天大脑与模型每个 Bot 各自选，互不影响。可用 Agent 请在聊天窗口顶部的控制面板开启。")
+                Caption(text: "API 渠道整台设备共用；Bot 模型每个 Bot 各自选，互不影响。可用 Agent 请在聊天窗口顶部的控制面板开启。")
             }
 
             GroupHeader(text: "官方 CLI 与前置 Bot 反代")

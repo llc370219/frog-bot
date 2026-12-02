@@ -28,7 +28,6 @@ struct AssistantRow<Bubbles: View, Extras: View>: View {
 struct MessageRow: View {
     let session: BotSession
     let msg: Msg
-    var canRegenerate = false
     var onError: (String) -> Void
 
     var body: some View {
@@ -87,15 +86,10 @@ struct MessageRow: View {
         }
     }
 
-    // MARK: 时间与操作
+    // MARK: 操作
 
     private var footer: some View {
         HStack(spacing: 2) {
-            Text(Fmt.localTime(msg.created))
-                .font(.system(size: 11))
-                .monospacedDigit()
-                .foregroundStyle(Theme.fg4)
-                .padding(.trailing, 4)
             if !msg.text.isEmpty {
                 Button { copy(msg.text) } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(IconButtonStyle(size: 22, tint: Theme.fg4))
@@ -115,11 +109,6 @@ struct MessageRow: View {
                 .foregroundStyle(Theme.fg4)
                 .help("回应")
             }
-            if canRegenerate {
-                Button { act { try await session.regenerate() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(IconButtonStyle(size: 22, tint: Theme.fg4))
-                    .help("重新生成")
-            }
         }
         .opacity(0.65)
         .frame(height: 22)
@@ -135,7 +124,6 @@ struct MessageRow: View {
                 }
             }
         }
-        if canRegenerate { Button("重新生成") { act { try await session.regenerate() } } }
     }
 
     private func act(_ f: @escaping () async throws -> Void) {

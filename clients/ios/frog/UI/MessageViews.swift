@@ -37,7 +37,6 @@ struct AssistantRow<Bubbles: View, Extras: View>: View {
 struct MessageRow: View {
     let session: BotSession
     let msg: Msg
-    var canRegenerate = false
     var onLongPress: ((LongPressBubbleTarget) -> Void)? = nil
     var onError: (String) -> Void
 
@@ -127,7 +126,6 @@ struct MessageRow: View {
                 .padding(.leading, 48)
             }
             ReactionsRow(session: session, msg: msg)
-            time
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -156,29 +154,7 @@ struct MessageRow: View {
             if let card = msg.card { OptionCardView(session: session, card: card) }
             if let secret = msg.secret { SecretCardView(session: session, request: secret) }
             ReactionsRow(session: session, msg: msg)
-            HStack(spacing: 14) {
-                time
-                if canRegenerate {
-                    Button { act { try await session.regenerate() } } label: {
-                        Label("重新生成", systemImage: "arrow.clockwise").font(.system(size: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.fg4)
-                }
-            }
         }
-    }
-
-    private var time: some View {
-        Text(Fmt.localTime(msg.created))
-            .font(.system(size: 11))
-            .monospacedDigit()
-            .foregroundStyle(Theme.fg4)
-    }
-
-    private func act(_ f: @escaping () async throws -> Void) {
-        Haptics.tap()
-        Task { do { try await f() } catch { onError(error.localizedDescription) } }
     }
 }
 

@@ -565,6 +565,20 @@ final class AgyStore {
         loading = false
     }
 
+    func refreshStatus() async {
+        do {
+            let st: AgyStatus = try await client.get("/api/agy/status")
+            if status != st {
+                status = st
+                onDidUpdate?()
+            }
+        } catch where error.isCancellation {
+            return
+        } catch {
+            // 静默保留缓存状态
+        }
+    }
+
     func selectProject(_ id: String) {
         let next = id.isEmpty ? Self.allProjectsID : id
         selectedProjectID = next

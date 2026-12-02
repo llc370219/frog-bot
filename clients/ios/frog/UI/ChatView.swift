@@ -195,7 +195,10 @@ struct ChatView: View {
                             HStack { Spacer(); TypingDots(); Spacer() }.padding(.top, 120)
                         }
                     }
-                    ForEach(session.items, id: \.self) { item in
+                    ForEach(Array(session.items.enumerated()), id: \.element) { idx, item in
+                        if let ts = dividerTimestamp(at: idx) {
+                            timeDivider(ts)
+                        }
                         row(item)
                     }
                     if session.busy { LiveTurn(session: session) }
@@ -243,6 +246,47 @@ struct ChatView: View {
         }
     }
 
+    private func itemTimestamp(_ item: TimelineItem) -> Double? {
+        switch item.kind {
+        case .msg: return session.msgs[item.id]?.created
+        case .task: return session.tasks[item.id]?.created
+        case .approval: return session.approvals[item.id]?.created
+        }
+    }
+
+    private func dividerTimestamp(at index: Int) -> Double? {
+        guard index >= 0 && index < session.items.count,
+              let cur = itemTimestamp(session.items[index]), cur > 0 else { return nil }
+        var prev: Double?
+        if index > 0 {
+            for i in stride(from: index - 1, through: 0, by: -1) {
+                if let t = itemTimestamp(session.items[i]), t > 0 {
+                    prev = t
+                    break
+                }
+            }
+        }
+        guard let prev else { return cur }
+        if cur - prev >= 5 * 60 * 1000 { return cur }
+        let dCur = Date(timeIntervalSince1970: cur / 1000)
+        let dPrev = Date(timeIntervalSince1970: prev / 1000)
+        return Calendar.current.isDate(dCur, inSameDayAs: dPrev) ? nil : cur
+    }
+
+    private func timeDivider(_ ms: Double) -> some View {
+        HStack(spacing: 10) {
+            Rectangle().fill(Theme.line).frame(height: 0.5)
+            Text(Fmt.chatDividerTime(ms))
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(Theme.fg4)
+                .fixedSize()
+            Rectangle().fill(Theme.line).frame(height: 0.5)
+        }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 12)
+    }
+
     @ViewBuilder
     private func row(_ item: TimelineItem) -> some View {
         switch item.kind {
@@ -251,7 +295,6 @@ struct ChatView: View {
                 MessageRow(
                     session: session,
                     msg: m,
-                    canRegenerate: m.id == session.regenerateID,
                     onLongPress: { target in
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             longPressedTarget = target

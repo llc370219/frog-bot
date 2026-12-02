@@ -53,6 +53,7 @@ struct BotSettingsView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var confirmDelete = false
+    @State private var showingModelPicker = false
 
     private var server: ServerEntry? { model.server(ref.server) }
     private var session: BotSession? { model.session(ref) }
@@ -69,35 +70,7 @@ struct BotSettingsView: View {
     }
 
     private func brainAgentMeta(_ id: String) -> AgyAgentCLI? {
-        workspace?.agy.status?.agents?.first { $0.id.lowercased() == id.lowercased() }
-    }
-
-    private func brainModelOptions(for cliID: String, current: String) -> [AgyModelOption] {
-        var list: [AgyModelOption] = [AgyModelOption(id: "", name: "默认模型")]
-        var seen = Set<String>([""])
-        for m in brainAgentMeta(cliID)?.models ?? [] {
-            let cid = m.id.trimmingCharacters(in: .whitespacesAndNewlines)
-            if cid.isEmpty || cid.lowercased() == "default" { continue }
-            if seen.insert(cid).inserted {
-                list.append(AgyModelOption(id: cid, name: m.name.isEmpty ? cid : m.name))
-            }
-        }
-        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cur.isEmpty && cur.lowercased() != "default" && !seen.contains(cur) {
-            list.append(AgyModelOption(id: cur, name: cur))
-        }
-        return list
-    }
-
-    private func brainEffortOptions(for cliID: String, current: String) -> [String] {
-        let defaults = ["low", "medium", "high", "xhigh", "max"]
-        var list = brainAgentMeta(cliID)?.efforts ?? defaults
-        if list.isEmpty { list = defaults }
-        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !cur.isEmpty && cur != "default" && !list.contains(cur) {
-            list.append(cur)
-        }
-        return [""] + list
+        installedBrainCLIs.first { $0.id.lowercased() == id.lowercased() }
     }
     private var editable: Bool { ref.device == "local" }
     private var dirty: Bool {
@@ -162,6 +135,24 @@ struct BotSettingsView: View {
             if instructions.isEmpty { instructions = profile?.instructions ?? "" }
         }
         .task { await load() }
+        .sheet(isPresented: $showingModelPicker) {
+            if let s = settings {
+                let cliID = s.brainCLIID
+                let meta = brainAgentMeta(cliID)
+                CodingModelPickerSheet(
+                    agentID: cliID,
+                    agentName: meta?.name ?? CodingAgentMeta.displayName(cliID),
+                    models: meta?.models ?? [],
+                    currentModelID: s.chat_cli_model ?? "",
+                    currentEffort: CodingEffortLevel.from(s.brainEffort),
+                    allowFastMode: false,
+                    allowDefault: true
+                ) { modelID, effort, _ in
+                    settings?.chat_cli_model = modelID ?? ""
+                    settings?.chat_cli_effort = effort?.rawValue ?? ""
+                }
+            }
+        }
         .confirmationDialog("删除「\(profile?.name ?? "")」？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("从列表里移除") { delete(purge: false) }
             Button("彻底删除（无法恢复）", role: .destructive) { delete(purge: true) }
@@ -179,80 +170,89 @@ struct BotSettingsView: View {
                     set: { mode in
                         settings?.chat_engine = mode
                         if mode == "cli", (settings?.chat_cli ?? "").isEmpty {
-                            settings?.chat_cli = "agy"
+                            settings?.chat_cli = installedBrainCLIs.first?.id ?? "agy"
                         }
                     }
                 )) {
-                    Text("API 模型").tag("api")
-                    Text("CLI 大脑（免 Key）").tag("cli")
+                    Text("API").tag("api")
+                    Text("CLI").tag("cli")
                 }
                 .pickerStyle(.segmented)
 
                 if s.isCLIBrain {
                     let installedCLIs = installedBrainCLIs
                     let currentCLI = s.brainCLIID
-                    let cliChoices: [(id: String, name: String)] = {
-                        var res: [(id: String, name: String)] = installedCLIs.map { (id: $0.id, name: "\($0.name) (\($0.id))") }
-                        if !res.contains(where: { $0.id.lowercased() == currentCLI }) {
-                            let fallbackName = CodingAgentMeta.displayName(currentCLI)
-                            res.append((id: currentCLI, name: installedCLIs.isEmpty ? "\(fallbackName) (\(currentCLI))" : "\(fallbackName)（未安装）"))
-                        }
-                        return res
-                    }()
-                    let currentModel: String = {
-                        let m = (s.chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        return m.lowercased() == "default" ? "" : m
-                    }()
-                    let modelChoices = brainModelOptions(for: currentCLI, current: currentModel)
-                    let effortChoices = brainEffortOptions(for: currentCLI, current: s.brainEffort)
+                    let activeMeta = installedCLIs.first(where: { $0.id.lowercased() == currentCLI.lowercased() }) ?? installedCLIs.first
+                    let summary = CodingAgentMeta.modelSummary(
+                        agentID: activeMeta?.id ?? currentCLI,
+                        models: activeMeta?.models ?? [],
+                        modelID: s.chat_cli_model ?? "",
+                        effortRaw: s.brainEffort
+                    )
 
-                    Picker("大脑 CLI", selection: Binding(
-                        get: { currentCLI },
-                        set: { nextCLI in
-                            settings?.chat_cli = nextCLI
-                            settings?.chat_cli_model = ""
-                            settings?.chat_cli_effort = ""
+                    if installedCLIs.isEmpty {
+                        Text("主机未检测到可用 CLI").foregroundStyle(Theme.fg3)
+                    } else {
+                        Picker("CLI", selection: Binding(
+                            get: { activeMeta?.id ?? currentCLI },
+                            set: { nextCLI in
+                                settings?.chat_cli = nextCLI
+                                settings?.chat_cli_model = ""
+                                settings?.chat_cli_effort = ""
+                            }
+                        )) {
+                            ForEach(installedCLIs) { item in
+                                Text(item.name).tag(item.id)
+                            }
                         }
-                    )) {
-                        ForEach(cliChoices, id: \.id) { item in
-                            Text(item.name).tag(item.id)
+
+                        Button {
+                            Haptics.tap()
+                            showingModelPicker = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text("模型与思考强度")
+                                    .foregroundStyle(Theme.fg)
+                                Spacer(minLength: 6)
+                                Text(summary.modelName)
+                                    .foregroundStyle(Theme.fg2)
+                                    .lineLimit(1)
+                                if let eff = summary.effort {
+                                    Text(eff.label)
+                                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(CodingAgentMeta.effortAccentColor(for: eff))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1.5)
+                                        .background(CodingAgentMeta.effortAccentColor(for: eff).opacity(0.14), in: Capsule())
+                                }
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Theme.fg4)
+                            }
                         }
-                    }
-                    Picker("模型", selection: Binding(
-                        get: { currentModel },
-                        set: { settings?.chat_cli_model = $0 }
-                    )) {
-                        ForEach(modelChoices) { opt in
-                            Text(opt.name).tag(opt.id)
+                        .buttonStyle(.plain)
+
+                        if !s.channels.filter(\.enabled).isEmpty {
+                            Toggle("失败自动降级到 API", isOn: Binding(
+                                get: { s.chat_cli_fallback_api ?? false },
+                                set: { settings?.chat_cli_fallback_api = $0 }
+                            ))
                         }
-                    }
-                    Picker("思考力度", selection: Binding(
-                        get: { s.brainEffort },
-                        set: { settings?.chat_cli_effort = $0 }
-                    )) {
-                        ForEach(effortChoices, id: \.self) { eff in
-                            Text(BotSettingsDrawer.effortDisplayLabel(eff)).tag(eff)
-                        }
-                    }
-                    if !s.channels.filter(\.enabled).isEmpty {
-                        Toggle("失败自动降级到 API", isOn: Binding(
-                            get: { s.chat_cli_fallback_api ?? false },
-                            set: { settings?.chat_cli_fallback_api = $0 }
-                        ))
-                    }
-                    Button("重置大脑会话") {
-                        Task {
-                            do {
-                                try await session?.resetBrain()
-                                Haptics.success()
-                            } catch {
-                                self.error = error.localizedDescription
+
+                        Button("重置会话") {
+                            Task {
+                                do {
+                                    try await session?.resetBrain()
+                                    Haptics.success()
+                                } catch {
+                                    self.error = error.localizedDescription
+                                }
                             }
                         }
                     }
                 } else {
                     if s.channels.filter(\.enabled).isEmpty {
-                        Text("还没有可用的 API 渠道，可先添加渠道，或直接切到上方「CLI 大脑」。").foregroundStyle(Theme.fg3)
+                        Text("还没有可用的 API 渠道，可先添加渠道，或切换到上方「CLI」。").foregroundStyle(Theme.fg3)
                     } else {
                         RoutePicker(title: "聊天模型", settings: s, selection: routeBinding($settings, chat: true))
                         RoutePicker(title: "任务模型", settings: s, selection: routeBinding($settings, chat: false))
@@ -264,19 +264,19 @@ struct BotSettingsView: View {
                 Text("读不到模型设置").foregroundStyle(Theme.fg3)
             }
         } header: {
-            Text("聊天大脑与模型")
+            Text("Bot 设置")
         } footer: {
             Text(settings?.isCLIBrain == true
-                ? "CLI 大脑模式直接复用主机已登录的官方 CLI 进行对话、管理目标并派发外部 Agent，无需填写 API Key。"
-                : "聊天模型负责回话和派活，可以选快一点的；任务模型给后台任务干活用。")
+                ? "CLI 模式直接复用主机已登录的官方 CLI 进行对话、管理目标并派发外部 Agent。"
+                : "聊天模型负责对话和调度，任务模型用于后台任务。")
         }
     }
 
     private func load() async {
         guard let session else { loading = false; return }
         loading = true
-        if let ws = workspace, ws.agy.status == nil, server?.isOnline == true {
-            await ws.agy.loadAll()
+        if let ws = workspace, server?.isOnline == true {
+            await ws.agy.refreshStatus()
         }
         if var s = try? await session.loadSettings() {
             if s.agent_provider_id == nil { s.agent_provider_id = s.chatChannelID }

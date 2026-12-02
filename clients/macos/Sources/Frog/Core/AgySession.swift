@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 // MARK: - Coding 工作台（直连官方 Coding CLI）数据模型
 
@@ -246,6 +247,87 @@ struct AgySessionSummary: Codable, Hashable, Identifiable {
     var updated_at: String
 }
 
+enum CodingEffortLevel: String, CaseIterable, Hashable, Identifiable {
+    case low
+    case medium
+    case high
+    case xhigh
+    case max
+
+    var id: String { rawValue }
+    var label: String { rawValue }
+
+    var description: String {
+        switch self {
+        case .low: return "轻量快速推理，适合日常小改动与快速问答"
+        case .medium: return "均衡的推理深度与响应速度"
+        case .high: return "深度推理，适合复杂编码与多文件重构"
+        case .xhigh: return "超深度推理，适合高难度问题 — 速度慢于 high"
+        case .max: return "最大推理深度，用于极复杂架构与疑难排错"
+        }
+    }
+
+    static func from(_ raw: String) -> CodingEffortLevel {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower == "off" { return .low }
+        return CodingEffortLevel(rawValue: lower) ?? .medium
+    }
+
+    static func parseVariant(id: String, name: String) -> (baseID: String, baseName: String, effort: CodingEffortLevel)? {
+        let suffixes: [(String, CodingEffortLevel)] = [
+            ("-xhigh", .xhigh),
+            ("-medium", .medium),
+            ("-high", .high),
+            ("-low", .low),
+            ("-max", .max),
+        ]
+        let lowerID = id.lowercased()
+        for (suf, eff) in suffixes {
+            if lowerID.hasSuffix(suf) {
+                let baseID = String(id.dropLast(suf.count))
+                var baseName = name
+                for tag in [" (XHigh)", " (High)", " (Medium)", " (Low)", " (Max)", " (xhigh)", " (high)", " (medium)", " (low)", " (max)"] {
+                    if baseName.hasSuffix(tag) {
+                        baseName = String(baseName.dropLast(tag.count))
+                        break
+                    }
+                }
+                return (baseID, baseName.trimmingCharacters(in: .whitespaces), eff)
+            }
+        }
+        return nil
+    }
+}
+
+struct CodingModelFamily: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var effortModelIDs: [CodingEffortLevel: String]
+    var directModelID: String?
+    var supportedEfforts: [CodingEffortLevel]
+
+    func resolvedModelID(for effort: CodingEffortLevel) -> String {
+        if let exact = effortModelIDs[effort] { return exact }
+        if let direct = directModelID { return direct }
+        for fallback in [CodingEffortLevel.high, .medium, .xhigh, .low, .max] {
+            if let hit = effortModelIDs[fallback] { return hit }
+        }
+        return id
+    }
+
+    func matches(modelID: String) -> Bool {
+        if directModelID == modelID || id == modelID { return true }
+        return effortModelIDs.values.contains(modelID)
+    }
+
+    func effort(for modelID: String) -> CodingEffortLevel? {
+        for (eff, mid) in effortModelIDs where mid == modelID {
+            return eff
+        }
+        return nil
+    }
+}
+
 enum CodingAgentMeta {
     static let orderedIDs = ["agy", "claude", "codex", "gemini", "opencode", "grok", "pi"]
 
@@ -261,6 +343,125 @@ enum CodingAgentMeta {
         case "pi": return "Pi"
         default: return id.capitalized
         }
+    }
+
+    static func defaultEfforts(for agentID: String, modelID: String = "") -> [CodingEffortLevel] {
+        let ag = agentID.lowercased()
+        let m = modelID.lowercased()
+        switch ag {
+        case "codex":
+            return [.low, .medium, .high, .xhigh]
+        case "claude":
+            if m.contains("haiku") { return [] }
+            return [.low, .medium, .high, .max]
+        case "agy", "antigravity":
+            if m.contains("orchestrator") { return [] }
+            if m.contains("carbon") || m.contains("claude") {
+                return [.low, .medium, .high]
+            }
+            return [.low, .medium, .high, .xhigh]
+        case "grok":
+            return [.low, .medium, .high]
+        case "pi":
+            return [.low, .medium, .high, .xhigh, .max]
+        default:
+            return []
+        }
+    }
+
+    static func groupModels(_ models: [AgyModelOption], agentID: String) -> [CodingModelFamily] {
+        var order: [String] = []
+        var byBase: [String: CodingModelFamily] = [:]
+
+        for opt in models {
+            if let parsed = CodingEffortLevel.parseVariant(id: opt.id, name: opt.name) {
+                if var fam = byBase[parsed.baseID] {
+                    fam.effortModelIDs[parsed.effort] = opt.id
+                    if !fam.supportedEfforts.contains(parsed.effort) {
+                        fam.supportedEfforts.append(parsed.effort)
+                    }
+                    byBase[parsed.baseID] = fam
+                } else {
+                    order.append(parsed.baseID)
+                    byBase[parsed.baseID] = CodingModelFamily(
+                        id: parsed.baseID,
+                        name: parsed.baseName,
+                        effortModelIDs: [parsed.effort: opt.id],
+                        directModelID: nil,
+                        supportedEfforts: [parsed.effort]
+                    )
+                }
+            } else {
+                let key = opt.id
+                if byBase[key] == nil {
+                    order.append(key)
+                    let efforts = defaultEfforts(for: agentID, modelID: opt.id)
+                    byBase[key] = CodingModelFamily(
+                        id: opt.id,
+                        name: opt.name,
+                        effortModelIDs: [:],
+                        directModelID: opt.id,
+                        supportedEfforts: efforts
+                    )
+                }
+            }
+        }
+
+        let canonicalOrder: [CodingEffortLevel] = [.low, .medium, .high, .xhigh, .max]
+        return order.compactMap { key in
+            guard var fam = byBase[key] else { return nil }
+            fam.supportedEfforts.sort { a, b in
+                (canonicalOrder.firstIndex(of: a) ?? 99) < (canonicalOrder.firstIndex(of: b) ?? 99)
+            }
+            return fam
+        }
+    }
+
+    static func effortAccentColor(for level: CodingEffortLevel) -> Color {
+        switch level {
+        case .low: return Color(red: 0.85, green: 0.16, blue: 0.22)
+        case .medium: return Color(red: 0.80, green: 0.12, blue: 0.44)
+        case .high: return Color(red: 0.66, green: 0.10, blue: 0.72)
+        case .xhigh, .max: return Color(red: 0.58, green: 0.08, blue: 0.88)
+        }
+    }
+
+    static func stripParenthetical(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for (open, close) in [("（", "）"), ("(", ")")] {
+            while let start = s.range(of: open), let end = s.range(of: close, range: start.upperBound..<s.endIndex) {
+                s.removeSubrange(start.lowerBound..<end.upperBound)
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func modelSummary(
+        agentID: String,
+        models: [AgyModelOption],
+        modelID: String,
+        effortRaw: String
+    ) -> (modelName: String, effort: CodingEffortLevel?) {
+        let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normModel = trimmedModel.lowercased() == "default" ? "" : trimmedModel
+        let trimmedEffort = effortRaw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normEffort: CodingEffortLevel? = (trimmedEffort.isEmpty || trimmedEffort == "default")
+            ? nil
+            : CodingEffortLevel.from(trimmedEffort)
+
+        if normModel.isEmpty {
+            return ("默认模型", normEffort)
+        }
+        let families = groupModels(models, agentID: agentID)
+        if let fam = families.first(where: { $0.matches(modelID: normModel) }) {
+            let eff = fam.effort(for: normModel) ?? normEffort
+            return (stripParenthetical(fam.name), eff)
+        }
+        if let parsed = CodingEffortLevel.parseVariant(id: normModel, name: normModel) {
+            return (stripParenthetical(parsed.baseName), parsed.effort)
+        }
+        let directName = models.first(where: { $0.id == normModel })?.name ?? normModel
+        return (stripParenthetical(directName), normEffort)
     }
 }
 
@@ -447,6 +648,19 @@ final class AgyStore {
             self.error = error.localizedDescription
         }
         loading = false
+    }
+
+    func refreshStatus() async {
+        do {
+            let st: AgyStatus = try await client.get("/api/agy/status")
+            if status != st {
+                status = st
+            }
+        } catch where error.isCancellation {
+            return
+        } catch {
+            // 静默保留缓存状态
+        }
     }
 
     func selectProject(_ id: String) {

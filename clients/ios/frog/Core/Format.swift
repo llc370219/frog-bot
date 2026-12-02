@@ -48,6 +48,29 @@ enum Fmt {
         return Calendar.current.isDateInToday(d) ? timeOnly.string(from: d) : dayTime.string(from: d)
     }
 
+    /// 聊天时间分割线文案（微信/即时聊天风格）：今天 05:31、昨天 18:20、一周内 星期三 14:05、更早 11月14日 09:30。
+    static func chatDividerTime(_ ms: Double) -> String {
+        let d = Date(timeIntervalSince1970: ms / 1000)
+        let cal = Calendar.current
+        let hhmm = timeOnly.string(from: d)
+        if cal.isDateInToday(d) {
+            return hhmm
+        }
+        if cal.isDateInYesterday(d) {
+            return "昨天 \(hhmm)"
+        }
+        let now = Date()
+        if let daysAgo = cal.dateComponents([.day], from: cal.startOfDay(for: d), to: cal.startOfDay(for: now)).day,
+           daysAgo > 1 && daysAgo < 7 {
+            let wd = cal.component(.weekday, from: d)
+            if wd >= 1 && wd <= 7 { return "\(weekdays[wd - 1]) \(hhmm)" }
+        }
+        if cal.component(.year, from: d) == cal.component(.year, from: now) {
+            return dayTime.string(from: d)
+        }
+        return "\(yearMonthDay.string(from: d)) \(hhmm)"
+    }
+
     /// 首页列表时间（Grok 风格）：今天显示 08:17，昨天显示“昨天”，一周内显示“星期三”，本年显示“11月14日”。
     static func chatListTime(_ ms: Double) -> String {
         let d = Date(timeIntervalSince1970: ms / 1000)
