@@ -530,7 +530,7 @@ func probeAgyModels(ctx context.Context, exePath string) []ModelOption {
 	}
 	agyModelsCacheMu.Unlock()
 
-	pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	pctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(pctx, exePath, "models")
 	cmd.Env = buildChildEnv(exePath)

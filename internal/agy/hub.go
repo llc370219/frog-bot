@@ -311,6 +311,22 @@ func NewHub(cfg Config) (*Hub, error) {
 			_ = h.saveProjectsLocked()
 		}
 	}
+	go func() {
+		if exe, err := ResolveAgentBinary("agy"); err == nil && exe != "" {
+			if probed := probeAgyModels(context.Background(), exe); len(probed) > 0 {
+				h.mu.Lock()
+				if !h.closed {
+					if h.agentCaps["agy"] == nil {
+						h.agentCaps["agy"] = &agentDynamicCaps{}
+					}
+					if len(h.agentCaps["agy"].models) == 0 {
+						h.agentCaps["agy"].models = slices.Clone(probed)
+					}
+				}
+				h.mu.Unlock()
+			}
+		}
+	}()
 	return h, nil
 }
 
