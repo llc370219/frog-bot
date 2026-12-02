@@ -1,13 +1,13 @@
 # frog CLI Windows installer / upgrader
 # Usage:
 #   irm https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.ps1 | iex
-#   $env:CHANNEL="stable"; irm https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.ps1 | iex
+#   $env:CHANNEL="beta"; irm https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $Repo = "llc370219/frog-bot"
-$Channel = if ($env:CHANNEL) { $env:CHANNEL.ToLower() } else { "beta" }
+$Channel = if ($env:CHANNEL) { $env:CHANNEL.ToLower() } else { "stable" }
 $InstallDir = if ($env:INSTALL_DIR) { $env:INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "frog\bin" }
 
 function Convert-TagSortKey([string]$tag) {

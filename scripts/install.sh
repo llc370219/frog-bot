@@ -59,7 +59,7 @@ detect_arch() {
 
 latest_version() {
   local tmp; tmp="$(mktemp)"
-  local channel="${CHANNEL:-beta}"
+  local channel="${CHANNEL:-stable}"
   if [ "$channel" = "stable" ]; then
     fetch "https://api.github.com/repos/$REPO/releases/latest" "$tmp" || die "无法从 GitHub 读取正式版信息"
   else
