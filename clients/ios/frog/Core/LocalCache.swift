@@ -21,6 +21,7 @@ struct AgyChatSnapshot: Codable {
     var agentID: String
     var agentName: String
     var cwd: String
+    var gitBranch: String?
     var mode: String
     var model: String
     var thinkingDepth: String

@@ -84,6 +84,7 @@ struct AgyProject: Codable, Hashable, Identifiable {
     var managed: Bool
     var created_at: String?
     var branch: String?
+    var git_repo_root: String?
     var changed_files: Int?
     var diff_summary: String?
 
@@ -94,6 +95,7 @@ struct AgyProject: Codable, Hashable, Identifiable {
         managed: Bool = false,
         created_at: String? = nil,
         branch: String? = nil,
+        git_repo_root: String? = nil,
         changed_files: Int? = nil,
         diff_summary: String? = nil
     ) {
@@ -103,6 +105,7 @@ struct AgyProject: Codable, Hashable, Identifiable {
         self.managed = managed
         self.created_at = created_at
         self.branch = branch
+        self.git_repo_root = git_repo_root
         self.changed_files = changed_files
         self.diff_summary = diff_summary
     }
@@ -115,6 +118,7 @@ struct AgyProject: Codable, Hashable, Identifiable {
         managed = (try? c.decodeIfPresent(Bool.self, forKey: .managed)) ?? false
         created_at = try? c.decodeIfPresent(String.self, forKey: .created_at)
         branch = try? c.decodeIfPresent(String.self, forKey: .branch)
+        git_repo_root = try? c.decodeIfPresent(String.self, forKey: .git_repo_root)
         changed_files = try? c.decodeIfPresent(Int.self, forKey: .changed_files)
         diff_summary = try? c.decodeIfPresent(String.self, forKey: .diff_summary)
     }
@@ -226,6 +230,9 @@ struct AgySessionSummary: Codable, Hashable, Identifiable {
     var id: String
     var project_id: String
     var cwd: String
+    var git_branch: String?
+    var git_repo_root: String?
+    var git_worktree: String?
     var agent: String?
     var agent_name: String?
     var title: String
@@ -504,6 +511,9 @@ final class AgyStore {
             id: s["id"].str,
             project_id: s["project_id"].str,
             cwd: s["cwd"].str,
+            git_branch: s["git_branch"].string,
+            git_repo_root: s["git_repo_root"].string,
+            git_worktree: s["git_worktree"].string,
             agent: s["agent"].string,
             agent_name: s["agent_name"].string,
             title: s["title"].str.isEmpty ? "新对话" : s["title"].str,
@@ -550,6 +560,9 @@ final class AgyChatSession {
 
     var title: String
     var cwd = ""
+    var gitBranch = ""
+    var gitRepoRoot = ""
+    var gitWorktree = ""
     var agent = ""
     var agentName = ""
     var mode = "auto"
@@ -645,6 +658,9 @@ final class AgyChatSession {
             let s = d["session"]
             if !s["title"].str.isEmpty { title = s["title"].str }
             cwd = s["cwd"].str
+            if !s["git_branch"].str.isEmpty { gitBranch = s["git_branch"].str }
+            if !s["git_repo_root"].str.isEmpty { gitRepoRoot = s["git_repo_root"].str }
+            if !s["git_worktree"].str.isEmpty { gitWorktree = s["git_worktree"].str }
             if !s["agent"].str.isEmpty { agent = s["agent"].str }
             if !s["agent_name"].str.isEmpty { agentName = s["agent_name"].str }
             if !s["mode"].str.isEmpty { mode = s["mode"].str }
@@ -715,6 +731,9 @@ final class AgyChatSession {
         case "session.meta":
             let s = d["session"]
             if !s["title"].str.isEmpty { title = s["title"].str }
+            if !s["git_branch"].str.isEmpty { gitBranch = s["git_branch"].str }
+            if !s["git_repo_root"].str.isEmpty { gitRepoRoot = s["git_repo_root"].str }
+            if !s["git_worktree"].str.isEmpty { gitWorktree = s["git_worktree"].str }
             if !s["mode"].str.isEmpty { mode = s["mode"].str }
             if !s["model"].str.isEmpty { model = s["model"].str }
             if let u = d["used_tokens"].double, u > 0 { usedTokens = Int(u) }

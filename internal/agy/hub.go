@@ -36,6 +36,7 @@ type Project struct {
 	Managed      bool      `json:"managed"`
 	CreatedAt    time.Time `json:"created_at"`
 	Branch       string    `json:"branch,omitempty"`
+	GitRepoRoot  string    `json:"git_repo_root,omitempty"`
 	ChangedFiles int       `json:"changed_files,omitempty"`
 	DiffSummary  string    `json:"diff_summary,omitempty"`
 }
@@ -91,6 +92,9 @@ type SessionSummary struct {
 	ID                 string    `json:"id"`
 	ProjectID          string    `json:"project_id"`
 	Cwd                string    `json:"cwd"`
+	GitBranch          string    `json:"git_branch,omitempty"`
+	GitRepoRoot        string    `json:"git_repo_root,omitempty"`
+	GitWorktree        string    `json:"git_worktree,omitempty"`
 	Agent              string    `json:"agent,omitempty"`
 	AgentName          string    `json:"agent_name,omitempty"`
 	Title              string    `json:"title"`
@@ -489,6 +493,7 @@ func (h *Hub) ListProjects() []Project {
 	for i := range out {
 		meta := inspectProjectGit(out[i].Path)
 		out[i].Branch = meta.Branch
+		out[i].GitRepoRoot = meta.RepoRoot
 		out[i].ChangedFiles = meta.ChangedFiles
 		out[i].DiffSummary = meta.DiffSummary
 	}
@@ -1300,15 +1305,55 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 	allNative = append(allNative, claudeNative...)
 	allNative = append(allNative, codexNative...)
 
+	// 并发预热所有项目与会话目录的 Git 仓库根目录/分支信息（不持锁执行 git 命令）
+	var gitDirs []string
+	for _, item := range allNative {
+		if item.Cwd != "" {
+			gitDirs = append(gitDirs, item.Cwd)
+		}
+	}
+	h.mu.Lock()
+	for _, p := range h.projects {
+		if p.Path != "" {
+			gitDirs = append(gitDirs, p.Path)
+		}
+	}
+	for _, m := range h.meta {
+		if !m.Deleted && m.Cwd != "" {
+			gitDirs = append(gitDirs, m.Cwd)
+		}
+	}
+	for _, rt := range h.sessions {
+		if rt.cwd != "" {
+			gitDirs = append(gitDirs, rt.cwd)
+		}
+	}
+	h.mu.Unlock()
+	warmGitWorktreeDirs(gitDirs)
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	projKeys := make([]projMatchEntry, 0, len(h.projects))
+	projByRepoKey := map[string]string{}
 	for _, p := range h.projects {
-		projKeys = append(projKeys, projMatchEntry{id: p.ID, key: pathMatchKey(p.Path)})
+		pk := pathMatchKey(p.Path)
+		projKeys = append(projKeys, projMatchEntry{id: p.ID, key: pk})
+		if gi, ok := cachedGitWorktreeInfo(p.Path); ok && gi.RepoRoot != "" {
+			rk := pathMatchKey(gi.RepoRoot)
+			if rk != "" && projByRepoKey[rk] == "" {
+				projByRepoKey[rk] = p.ID
+			}
+		} else if pk != "" && projByRepoKey[pk] == "" {
+			projByRepoKey[pk] = p.ID
+		}
 	}
 	wantPath := ""
+	wantRepoKey := ""
 	if proj != nil {
 		wantPath = pathMatchKey(proj.Path)
+		if gi, ok := cachedGitWorktreeInfo(proj.Path); ok && gi.RepoRoot != "" {
+			wantRepoKey = pathMatchKey(gi.RepoRoot)
+		}
 	}
 
 	// 将通过 Frog Bot 创建、随后绑定到原生 CLI sessionId/threadId 的记录映射回已有 ID，防止重复列出
@@ -1319,8 +1364,11 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 		}
 	}
 
-	matchesProject := func(cwdKey, metaProjID string) (bool, string) {
+	matchesProject := func(cwdKey, metaProjID, repoKey string) (bool, string) {
 		pid := resolveProjectForCwd(cwdKey, projKeys)
+		if pid == "" && repoKey != "" {
+			pid = projByRepoKey[repoKey]
+		}
 		if pid == "" {
 			pid = metaProjID
 		}
@@ -1328,7 +1376,7 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 			return true, pid
 		}
 		if cwdKey != "" {
-			if cwdKey == wantPath || pid == proj.ID {
+			if cwdKey == wantPath || pid == proj.ID || (wantRepoKey != "" && repoKey == wantRepoKey) {
 				return true, proj.ID
 			}
 			return false, ""
@@ -1363,7 +1411,9 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 			continue
 		}
 		cwdKey := pathMatchKey(item.Cwd)
-		matched, pid := matchesProject(cwdKey, m.ProjectID)
+		gi, _ := cachedGitWorktreeInfo(item.Cwd)
+		repoKey := pathMatchKey(gi.RepoRoot)
+		matched, pid := matchesProject(cwdKey, m.ProjectID, repoKey)
 		if !matched {
 			continue
 		}
@@ -1387,15 +1437,18 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 			updated = time.Now()
 		}
 		s := SessionSummary{
-			ID:        sid,
-			ProjectID: pid,
-			Cwd:       item.Cwd,
-			Agent:     ag,
-			AgentName: agentDisplayName(ag),
-			Title:     strings.TrimSpace(item.Title),
-			Mode:      defMode,
-			Model:     model,
-			UpdatedAt: updated,
+			ID:          sid,
+			ProjectID:   pid,
+			Cwd:         item.Cwd,
+			GitBranch:   gi.Branch,
+			GitRepoRoot: gi.RepoRoot,
+			GitWorktree: gi.Worktree,
+			Agent:       ag,
+			AgentName:   agentDisplayName(ag),
+			Title:       strings.TrimSpace(item.Title),
+			Mode:        defMode,
+			Model:       model,
+			UpdatedAt:   updated,
 		}
 		if hasMeta {
 			if m.Title != "" && m.Title != "新对话" {
@@ -1419,6 +1472,9 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 		}
 		if rt := h.sessions[sid]; rt != nil {
 			s = h.summaryFromRuntimeLocked(rt)
+			if s.ProjectID == "" {
+				s.ProjectID = pid
+			}
 		}
 		if s.Title == "" {
 			s.Title = "新对话"
@@ -1431,12 +1487,18 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 			continue
 		}
 		cwdKey := pathMatchKey(m.Cwd)
-		matched, pid := matchesProject(cwdKey, m.ProjectID)
+		gi, _ := cachedGitWorktreeInfo(m.Cwd)
+		repoKey := pathMatchKey(gi.RepoRoot)
+		matched, pid := matchesProject(cwdKey, m.ProjectID, repoKey)
 		if !matched {
 			continue
 		}
 		if rt := h.sessions[id]; rt != nil {
-			out = append(out, h.summaryFromRuntimeLocked(rt))
+			s := h.summaryFromRuntimeLocked(rt)
+			if s.ProjectID == "" {
+				s.ProjectID = pid
+			}
+			out = append(out, s)
 		} else {
 			ag := m.Agent
 			if ag == "" {
@@ -1456,6 +1518,9 @@ func (h *Hub) ListSessions(ctx context.Context, projectID string) ([]SessionSumm
 				ID:            m.ID,
 				ProjectID:     pid,
 				Cwd:           m.Cwd,
+				GitBranch:     gi.Branch,
+				GitRepoRoot:   gi.RepoRoot,
+				GitWorktree:   gi.Worktree,
 				Agent:         ag,
 				AgentName:     agentDisplayName(ag),
 				Title:         title,
@@ -1494,10 +1559,14 @@ func (h *Hub) summaryFromRuntimeLocked(rt *sessionRuntime) SessionSummary {
 			mode = cap.defMode
 		}
 	}
+	gi, _ := cachedGitWorktreeInfo(rt.cwd)
 	return SessionSummary{
 		ID:                 rt.id,
 		ProjectID:          rt.projectID,
 		Cwd:                rt.cwd,
+		GitBranch:          gi.Branch,
+		GitRepoRoot:        gi.RepoRoot,
+		GitWorktree:        gi.Worktree,
 		Agent:              ag,
 		AgentName:          agentDisplayName(ag),
 		Title:              title,
@@ -2804,6 +2873,12 @@ func (h *Hub) Subscribe(ctx context.Context, sessionID, projectID string) (Snaps
 	rt, err := h.ensureLoaded(ctx, sessionID, projectID)
 	if err != nil {
 		return Snapshot{}, nil, nil, err
+	}
+	h.mu.Lock()
+	cwd := rt.cwd
+	h.mu.Unlock()
+	if cwd != "" {
+		_ = inspectGitWorktreeInfo(cwd)
 	}
 	ch := make(chan StreamEvent, 512)
 	h.mu.Lock()

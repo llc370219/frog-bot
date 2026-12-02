@@ -231,31 +231,74 @@ private struct CodingChatCanvas: View {
 
     // MARK: 顶部工作台工具栏
 
+    private var activeGitBranch: String {
+        let direct = chat.gitBranch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !direct.isEmpty { return direct }
+        if let fromList = store.sessions.first(where: { $0.id == chat.sessionID })?.git_branch?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fromList.isEmpty {
+            return fromList
+        }
+        if let fromProj = store.projects.first(where: { $0.id == chat.projectID })?.branch?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fromProj.isEmpty {
+            return fromProj
+        }
+        return ""
+    }
+
+    private var activeProjectTitle: String {
+        if let p = store.projects.first(where: { $0.id == chat.projectID }) {
+            return p.name
+        }
+        if !chat.gitRepoRoot.isEmpty {
+            return Fmt.base(chat.gitRepoRoot)
+        }
+        if let fromList = store.sessions.first(where: { $0.id == chat.sessionID }),
+           let root = fromList.git_repo_root, !root.isEmpty {
+            return Fmt.base(root)
+        }
+        return store.activeProject?.name ?? (chat.cwd.isEmpty ? "Coding" : Fmt.base(chat.cwd))
+    }
+
     private var topBar: some View {
-        ZStack {
+        let branch = activeGitBranch
+        return ZStack {
             WindowDragArea()
 
             HStack(spacing: 8) {
                 CollapsedSidebarLeadingChrome()
 
-                // 同步 iOS 端半透明毛玻璃胶囊标题（Agent Logo + 项目 / 会话标题）
-                HStack(spacing: 6) {
+                // 同步 iOS 端半透明毛玻璃胶囊标题（Agent Logo + 项目 / 会话标题 + Git 分支）
+                HStack(spacing: 7) {
                     AgentIcon(id: chat.agent.isEmpty ? store.activeAgentID : chat.agent, size: 17)
-                    Text(store.projects.first(where: { $0.id == chat.projectID })?.name ?? store.activeProject?.name ?? (chat.cwd.isEmpty ? "Coding" : Fmt.base(chat.cwd)))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Theme.fg)
-                        .lineLimit(1)
-                    Text("/")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Theme.fg4)
-                    Text(chat.title.isEmpty ? "新对话" : chat.title)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.fg2)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text(activeProjectTitle)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Theme.fg)
+                                .lineLimit(1)
+                            Text("/")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.fg4)
+                            Text(chat.title.isEmpty ? "新对话" : chat.title)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.fg2)
+                                .lineLimit(1)
+                        }
+                        if !branch.isEmpty {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text(branch)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(Theme.fg3)
+                        }
+                    }
                 }
-                .padding(.leading, 7)
+                .padding(.leading, 8)
                 .padding(.trailing, 12)
-                .frame(height: 30)
+                .frame(height: branch.isEmpty ? 30 : 34)
                 .background(.ultraThinMaterial.opacity(0.75), in: Capsule())
                 .overlay(
                     Capsule()

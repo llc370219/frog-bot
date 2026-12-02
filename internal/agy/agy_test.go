@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -653,5 +654,49 @@ func waitTurnDone(t *testing.T, ch <-chan StreamEvent) {
 		case <-deadline:
 			t.Fatal("timed out waiting for turn.done")
 		}
+	}
+}
+
+func TestInspectGitWorktreeInfoGroupsSameRepo(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	tmp := t.TempDir()
+	mainRepo := filepath.Join(tmp, "frog-bot")
+	wtDir := filepath.Join(tmp, "workspaces", "frog-bot", "piranha")
+	if err := os.MkdirAll(mainRepo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit(mainRepo, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(mainRepo, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(mainRepo, "add", ".")
+	runGit(mainRepo, "commit", "-m", "init")
+	if err := os.MkdirAll(filepath.Dir(wtDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(mainRepo, "worktree", "add", "-b", "llc370219/piranha", wtDir)
+
+	warmGitWorktreeDirs([]string{mainRepo, wtDir})
+	infoMain := inspectGitWorktreeInfo(mainRepo)
+	infoWT := inspectGitWorktreeInfo(wtDir)
+
+	if infoMain.Branch != "main" || infoMain.IsWorktree {
+		t.Fatalf("unexpected main repo info: %+v", infoMain)
+	}
+	if infoWT.Branch != "llc370219/piranha" || !infoWT.IsWorktree {
+		t.Fatalf("unexpected worktree info: %+v", infoWT)
+	}
+	if pathMatchKey(infoMain.RepoRoot) != pathMatchKey(infoWT.RepoRoot) {
+		t.Fatalf("worktree RepoRoot %q != main RepoRoot %q", infoWT.RepoRoot, infoMain.RepoRoot)
 	}
 }

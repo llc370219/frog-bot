@@ -964,7 +964,17 @@ private struct CodingServerSidebar: View {
 
     @State private var collapsedProjects: Set<String> = []
     @State private var collapsedAgentGroups: Set<String> = []
+    @State private var branchGroupedProjects: Set<String> = []
+    @State private var collapsedBranchGroups: Set<String> = []
     @State private var creatingSessionKey: String? = nil
+
+    private struct GitBranchGroup: Identifiable {
+        let id: String
+        let branchName: String
+        let worktreePath: String
+        let isMain: Bool
+        let sessions: [AgySessionSummary]
+    }
 
     private func normalizedAgent(_ s: AgySessionSummary) -> String {
         let raw = (s.agent ?? "agy").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -995,6 +1005,7 @@ private struct CodingServerSidebar: View {
         return s.title.lowercased().contains(q)
             || CodingAgentMeta.displayName(ag, fallback: s.agent_name).lowercased().contains(q)
             || (s.model?.lowercased().contains(q) ?? false)
+            || (s.git_branch?.lowercased().contains(q) ?? false)
             || s.cwd.lowercased().contains(q)
     }
 
@@ -1015,6 +1026,55 @@ private struct CodingServerSidebar: View {
         return result
     }
 
+    private func gitBranchGroups(for sessions: [AgySessionSummary], project: AgyProject) -> [GitBranchGroup] {
+        let projRepoKey = normalizedPath(project.git_repo_root ?? project.path)
+        var buckets: [String: (branch: String, wtPath: String, isMain: Bool, items: [AgySessionSummary])] = [:]
+        var order: [String] = []
+
+        for s in sessions {
+            let wtPath = normalizedPath((s.git_worktree?.isEmpty == false ? s.git_worktree! : s.cwd))
+            let branch = (s.git_branch ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let key: String
+            let label: String
+            if !wtPath.isEmpty {
+                key = wtPath
+                label = branch.isEmpty ? Fmt.base(wtPath) : branch
+            } else if !branch.isEmpty {
+                key = "branch:\(branch)"
+                label = branch
+            } else {
+                key = "__default__"
+                label = "默认"
+            }
+            let isMain = (!projRepoKey.isEmpty && wtPath == projRepoKey)
+                || branch == "main" || branch == "master"
+            if buckets[key] == nil {
+                order.append(key)
+                buckets[key] = (branch: label, wtPath: wtPath, isMain: isMain, items: [])
+            }
+            buckets[key]?.items.append(s)
+        }
+
+        let built = order.compactMap { key -> GitBranchGroup? in
+            guard let b = buckets[key], !b.items.isEmpty else { return nil }
+            let sorted = b.items.sorted { $0.updated_at > $1.updated_at }
+            return GitBranchGroup(
+                id: key,
+                branchName: b.branch,
+                worktreePath: b.wtPath,
+                isMain: b.isMain,
+                sessions: sorted
+            )
+        }
+        return built.sorted { a, b in
+            if a.isMain != b.isMain { return a.isMain }
+            let ta = a.sessions.first?.updated_at ?? ""
+            let tb = b.sessions.first?.updated_at ?? ""
+            if ta != tb { return ta > tb }
+            return a.branchName.localizedStandardCompare(b.branchName) == .orderedAscending
+        }
+    }
+
     private var visibleProjects: [(project: AgyProject, sessions: [AgySessionSummary])] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var matchedSessionIDs = Set<String>()
@@ -1022,9 +1082,13 @@ private struct CodingServerSidebar: View {
 
         for proj in store.projects {
             let normProjPath = normalizedPath(proj.path)
+            let normProjRepo = normalizedPath(proj.git_repo_root ?? "")
             let list = store.sessions.filter { s in
+                let sRepo = normalizedPath(s.git_repo_root ?? "")
                 let sameProj = (!s.project_id.isEmpty && s.project_id == proj.id)
                     || (!normProjPath.isEmpty && normalizedPath(s.cwd) == normProjPath)
+                    || (!normProjRepo.isEmpty && !sRepo.isEmpty && sRepo == normProjRepo)
+                    || (!normProjPath.isEmpty && !sRepo.isEmpty && sRepo == normProjPath)
                 guard sameProj else { return false }
                 return sessionMatchesFilters(s)
             }
@@ -1039,18 +1103,33 @@ private struct CodingServerSidebar: View {
             result.append((proj, list))
         }
 
-        // 宿主机原生历史会话（未注册为项目时按目录归类展示）
+        // 宿主机原生历史会话：同一 Git 仓库的多个 worktree 按 git_repo_root 自动聚合到主项目下
         var orphanBuckets: [String: [AgySessionSummary]] = [:]
         var orphanOrder: [String] = []
         for s in store.sessions where !matchedSessionIDs.contains(s.id) && sessionMatchesFilters(s) {
-            let key = normalizedPath(s.cwd).isEmpty ? "__native__" : normalizedPath(s.cwd)
+            let repoKey = normalizedPath(s.git_repo_root ?? "")
+            let cwdKey = normalizedPath(s.cwd)
+            let key = !repoKey.isEmpty ? repoKey : (cwdKey.isEmpty ? "__native__" : cwdKey)
             if orphanBuckets[key] == nil { orphanOrder.append(key) }
             orphanBuckets[key, default: []].append(s)
         }
         for key in orphanOrder {
             guard let list = orphanBuckets[key], !list.isEmpty else { continue }
             let title = key == "__native__" ? "本机历史会话" : Fmt.base(key)
-            let synth = AgyProject(id: "cwd:\(key)", name: title, path: key == "__native__" ? "" : key, managed: false)
+            let primaryBranch: String? = {
+                if let mainS = list.first(where: { normalizedPath($0.cwd) == key && !($0.git_branch ?? "").isEmpty }) {
+                    return mainS.git_branch
+                }
+                return list.first(where: { !($0.git_branch ?? "").isEmpty })?.git_branch
+            }()
+            let synth = AgyProject(
+                id: "cwd:\(key)",
+                name: title,
+                path: key == "__native__" ? "" : key,
+                managed: false,
+                branch: primaryBranch,
+                git_repo_root: list.first(where: { !($0.git_repo_root ?? "").isEmpty })?.git_repo_root
+            )
             result.append((synth, list))
         }
         return result
@@ -1141,6 +1220,9 @@ private struct CodingServerSidebar: View {
     private func projectSection(project: AgyProject, sessions: [AgySessionSummary]) -> some View {
         let isExpanded = !collapsedProjects.contains(project.id)
         let agentGroups = groupedAgents(for: sessions)
+        let branchGroups = gitBranchGroups(for: sessions, project: project)
+        let hasGitBranches = branchGroups.count > 1 || branchGroups.contains(where: { !$0.isMain && !$0.branchName.isEmpty })
+        let groupByBranch = hasGitBranches && branchGroupedProjects.contains(project.id)
         let isSynthetic = project.id.hasPrefix("cwd:")
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -1167,7 +1249,7 @@ private struct CodingServerSidebar: View {
                             .foregroundStyle(Theme.fg)
                             .lineLimit(1)
 
-                        if let branch = project.branch, !branch.isEmpty {
+                        if !hasGitBranches, let branch = project.branch, !branch.isEmpty {
                             Text(branch)
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(Theme.fg3)
@@ -1185,6 +1267,33 @@ private struct CodingServerSidebar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+
+                if hasGitBranches {
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            if groupByBranch {
+                                branchGroupedProjects.remove(project.id)
+                            } else {
+                                branchGroupedProjects.insert(project.id)
+                                collapsedProjects.remove(project.id)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("\(branchGroups.count)")
+                                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                        }
+                        .foregroundStyle(groupByBranch ? Theme.onAccent : Theme.fg3)
+                        .padding(.horizontal, 5.5)
+                        .frame(height: 19)
+                        .background(groupByBranch ? Theme.accent : Theme.s2, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(groupByBranch ? "切换为所有分支合并展示" : "按 Git 分支展开二级目录")
+                }
 
                 if !isSynthetic {
                     Button {
@@ -1205,7 +1314,7 @@ private struct CodingServerSidebar: View {
             .padding(.vertical, 2)
 
             if isExpanded {
-                if agentGroups.isEmpty {
+                if sessions.isEmpty {
                     if !isSynthetic {
                         Button {
                             createSession(projectID: project.id, agentID: nil)
@@ -1222,10 +1331,23 @@ private struct CodingServerSidebar: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } else if groupByBranch {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(branchGroups) { bg in
+                            branchGroupView(projectID: project.id, group: bg)
+                        }
+                    }
+                    .padding(.leading, 8)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(agentGroups, id: \.agentID) { ag in
-                            agentGroupView(projectID: project.id, isSynthetic: isSynthetic, agentID: ag.agentID, sessions: ag.items)
+                            agentGroupView(
+                                projectID: project.id,
+                                isSynthetic: isSynthetic,
+                                agentID: ag.agentID,
+                                sessions: ag.items,
+                                showBranchTag: hasGitBranches
+                            )
                         }
                     }
                     .padding(.leading, 8)
@@ -1234,9 +1356,64 @@ private struct CodingServerSidebar: View {
         }
     }
 
+    // MARK: 二级：Git 分支目录（点击项目后的 Git 图标展开）
+
+    private func branchGroupView(projectID: String, group: GitBranchGroup) -> some View {
+        let groupKey = "\(projectID)|branch:\(group.id)"
+        let isExpanded = !collapsedBranchGroups.contains(groupKey)
+
+        return VStack(alignment: .leading, spacing: 2) {
+            Button {
+                withAnimation(.snappy(duration: 0.16)) {
+                    if isExpanded { collapsedBranchGroups.insert(groupKey) }
+                    else { collapsedBranchGroups.remove(groupKey) }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(group.isMain ? Theme.accent : Theme.fg3)
+                        .frame(width: 15)
+                    Text(group.branchName)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Theme.fg2)
+                        .lineLimit(1)
+                    Text("\(group.sessions.count)")
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundStyle(Theme.fg4)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(Theme.fg4)
+                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                    Spacer(minLength: 2)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+
+            if isExpanded {
+                VStack(spacing: 1.5) {
+                    ForEach(group.sessions) { sess in
+                        codingSessionRow(sess, showAgentIcon: true, showBranchTag: false)
+                    }
+                }
+                .padding(.leading, 11)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(Theme.line)
+                        .frame(width: 1)
+                        .padding(.leading, 11)
+                        .padding(.vertical, 3)
+                }
+            }
+        }
+    }
+
     // MARK: 二级：CLI Agent 分组
 
-    private func agentGroupView(projectID: String, isSynthetic: Bool, agentID: String, sessions: [AgySessionSummary]) -> some View {
+    private func agentGroupView(projectID: String, isSynthetic: Bool, agentID: String, sessions: [AgySessionSummary], showBranchTag: Bool = false) -> some View {
         let groupKey = "\(projectID)|\(agentID)"
         let isExpanded = !collapsedAgentGroups.contains(groupKey)
         let displayName = CodingAgentMeta.displayName(agentID, fallback: sessions.first?.agent_name)
@@ -1285,7 +1462,7 @@ private struct CodingServerSidebar: View {
             if isExpanded {
                 VStack(spacing: 1.5) {
                     ForEach(sessions) { sess in
-                        codingSessionRow(sess)
+                        codingSessionRow(sess, showAgentIcon: false, showBranchTag: showBranchTag)
                     }
                 }
                 .padding(.leading, 11)
@@ -1302,7 +1479,7 @@ private struct CodingServerSidebar: View {
 
     // MARK: 三级：单条 Coding 会话
 
-    private func codingSessionRow(_ s: AgySessionSummary) -> some View {
+    private func codingSessionRow(_ s: AgySessionSummary, showAgentIcon: Bool = false, showBranchTag: Bool = false) -> some View {
         let selected = model.codingSelection?.server == server.id && model.codingSelection?.sessionID == s.id
         let isWaiting = s.pending_permissions > 0
         let timeStr = Fmt.isoListTime(s.updated_at)
@@ -1311,7 +1488,9 @@ private struct CodingServerSidebar: View {
             summary: s,
             selected: selected,
             isWaiting: isWaiting,
-            timeStr: timeStr
+            timeStr: timeStr,
+            showAgentIcon: showAgentIcon,
+            showBranchTag: showBranchTag
         ) {
             model.selectCodingSession(server: server, summary: s)
         }
@@ -1345,19 +1524,32 @@ private struct CodingSessionRowButton: View {
     let selected: Bool
     let isWaiting: Bool
     let timeStr: String
+    var showAgentIcon: Bool = false
+    var showBranchTag: Bool = false
     let action: () -> Void
 
     @State private var hovering = false
+
+    private var shortBranch: String {
+        let raw = (summary.git_branch ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return "" }
+        if let last = raw.split(separator: "/").last, !last.isEmpty {
+            return String(last)
+        }
+        return raw
+    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if summary.busy {
                     Spinner(size: 10, tint: Theme.fg)
-                        .frame(width: 10, height: 10)
+                        .frame(width: 13, height: 13)
                 } else if isWaiting {
                     Circle().fill(Theme.warnDot).frame(width: 6.5, height: 6.5)
-                        .frame(width: 10, height: 10)
+                        .frame(width: 13, height: 13)
+                } else if showAgentIcon {
+                    AgentIcon(id: (summary.agent?.isEmpty == false ? summary.agent! : "agy"), size: 13)
                 } else {
                     Circle()
                         .fill(selected ? Theme.fg : Theme.fg4.opacity(0.45))
@@ -1371,6 +1563,20 @@ private struct CodingSessionRowButton: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
+
+                if showBranchTag && !shortBranch.isEmpty {
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 8))
+                        Text(shortBranch)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.fg4)
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1)
+                    .background(Theme.s2.opacity(0.85), in: Capsule())
+                }
 
                 if !timeStr.isEmpty {
                     Text(timeStr)
