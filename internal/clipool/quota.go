@@ -88,10 +88,10 @@ type QuotaManager struct {
 
 func NewQuotaManager(fallbackChain []string, maxConcurrent int, reservePct float64) *QuotaManager {
 	if len(fallbackChain) == 0 {
-		fallbackChain = []string{"codex", "claude", "gemini"}
+		fallbackChain = []string{"codex", "claude", "agy", "gemini", "grok"}
 	}
 	if maxConcurrent <= 0 {
-		maxConcurrent = 2
+		maxConcurrent = 4
 	}
 	if reservePct <= 0 {
 		reservePct = 15.0

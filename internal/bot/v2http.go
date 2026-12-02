@@ -109,9 +109,14 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 		var body struct {
 			BotID         string `json:"bot_id"`
 			Mode          string `json:"mode"`
+			Role          string `json:"role"`
 			CLIPreference string `json:"cli_preference"`
 			TaskPrompt    string `json:"task_prompt"`
 			TimeoutSec    int    `json:"timeout_sec"`
+			Worktree      bool   `json:"worktree"`
+			Branch        string `json:"branch"`
+			JSONSchema    string `json:"json_schema"`
+			TargetTaskID  string `json:"target_task_id"`
 		}
 		if !decodeJSON(w, r, &body, 128<<10) {
 			return
@@ -133,16 +138,28 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 		if hr.ExecBridge != nil {
 			sock = hr.ExecBridge.SocketPath
 		}
+		prompt := strings.TrimSpace(body.TaskPrompt)
+		if body.TargetTaskID != "" {
+			if diffRep, derr := hr.CLIPool.InspectDiff(r.Context(), body.TargetTaskID, 20<<10); derr == nil {
+				prompt = fmt.Sprintf("%s\n\n=== 目标任务 %s 代码差异（%s -> %s） ===\n变更文件：%s\n\n%s\n\n```diff\n%s\n```",
+					prompt, diffRep.TaskID, diffRep.BaseBranch, diffRep.Branch, strings.Join(diffRep.Files, ", "), diffRep.Stat, diffRep.Patch)
+			}
+		}
 		st, err := hr.CLIPool.Dispatch(hr.ctx, clipool.CLITaskRequest{
 			BotID:          body.BotID,
 			Mode:           body.Mode,
+			Role:           body.Role,
 			CLIPreference:  body.CLIPreference,
-			TaskPrompt:     body.TaskPrompt,
+			TaskPrompt:     prompt,
 			Workspace:      b.cfg.Workspace,
 			LogsDir:        logsDir,
 			TimeoutSec:     body.TimeoutSec,
 			Priority:       clipool.PriorityUser,
 			ExecSocketPath: sock,
+			UseWorktree:    body.Worktree,
+			BranchHint:     body.Branch,
+			JSONSchema:     body.JSONSchema,
+			TargetTaskID:   body.TargetTaskID,
 		})
 		writeJSON(w, st, err)
 	})
@@ -150,6 +167,27 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 		off, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 		content, nextOff, err := hr.CLIPool.ReadLog(r.PathValue("id"), off)
 		writeJSON(w, map[string]any{"task_id": r.PathValue("id"), "content": content, "offset": nextOff}, err)
+	})
+	mux.HandleFunc("GET /api/v2/cli/tasks/{id}/diff", func(w http.ResponseWriter, r *http.Request) {
+		maxBytes, _ := strconv.Atoi(r.URL.Query().Get("max_bytes"))
+		rep, err := hr.CLIPool.InspectDiff(r.Context(), r.PathValue("id"), maxBytes)
+		writeJSON(w, rep, err)
+	})
+	mux.HandleFunc("POST /api/v2/cli/tasks/{id}/merge", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Cleanup *bool `json:"cleanup"`
+		}
+		_ = decodeJSON(w, r, &body, 4<<10)
+		cleanup := true
+		if body.Cleanup != nil {
+			cleanup = *body.Cleanup
+		}
+		res, err := hr.CLIPool.MergeTask(r.Context(), r.PathValue("id"), cleanup)
+		writeJSON(w, res, err)
+	})
+	mux.HandleFunc("POST /api/v2/cli/tasks/{id}/cleanup", func(w http.ResponseWriter, r *http.Request) {
+		err := hr.CLIPool.CleanupWorktree(r.Context(), r.PathValue("id"))
+		writeJSON(w, map[string]bool{"ok": err == nil}, err)
 	})
 	mux.HandleFunc("POST /api/v2/cli/tasks/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		err := hr.CLIPool.Cancel(r.PathValue("id"))
@@ -346,12 +384,72 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 		}
 		uEntries, uUsage, _ := b.v2.Hermes.UserBlock.List()
 		mEntries, mUsage, _ := b.v2.Hermes.MemoryBlock.List()
+		var fContent string
+		var fUsage any
+		if b.v2.Hermes.FocusBlock != nil {
+			fContent, fUsage, _ = b.v2.Hermes.FocusBlock.Read()
+		}
 		writeJSON(w, map[string]any{
 			"user":          map[string]any{"usage": uUsage, "entries": uEntries},
 			"memory":        map[string]any{"usage": mUsage, "entries": mEntries},
+			"focus":         map[string]any{"content": fContent, "usage": fUsage},
 			"history_count": b.v2.Hermes.History.Count(r.Context()),
 			"dirty":         b.v2.Hermes.SnapshotDirty(),
 		}, nil)
+	})
+	mux.HandleFunc("GET /api/v2/bots/{id}/focus", func(w http.ResponseWriter, r *http.Request) {
+		b, rel := bs.acquireBot(r.PathValue("id"))
+		defer rel()
+		if b == nil || b.v2 == nil || b.v2.Hermes == nil || b.v2.Hermes.FocusBlock == nil {
+			http.NotFound(w, r)
+			return
+		}
+		res, err := b.v2.Hermes.FocusBlock.Manage("read", "")
+		writeJSON(w, res, err)
+	})
+	mux.HandleFunc("POST /api/v2/bots/{id}/focus", func(w http.ResponseWriter, r *http.Request) {
+		b, rel := bs.acquireBot(r.PathValue("id"))
+		defer rel()
+		if b == nil || b.v2 == nil || b.v2.Hermes == nil || b.v2.Hermes.FocusBlock == nil {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Action  string `json:"action"`
+			Content string `json:"content"`
+		}
+		if !decodeJSON(w, r, &body, 8<<10) {
+			return
+		}
+		if strings.TrimSpace(body.Action) == "" {
+			body.Action = "set"
+		}
+		res, err := b.v2.Hermes.FocusBlock.Manage(body.Action, body.Content)
+		writeJSON(w, res, err)
+	})
+	mux.HandleFunc("POST /api/v2/bots/{id}/brain/reset", func(w http.ResponseWriter, r *http.Request) {
+		b, rel := bs.acquireBot(r.PathValue("id"))
+		defer rel()
+		if b == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if b.cliBrain != nil {
+			b.cliBrain.Reset()
+		}
+		if b.v2 != nil && b.v2.Hermes != nil {
+			staticPeers := ""
+			if hr.Mesh != nil {
+				staticPeers = hr.Mesh.StaticDirectory()
+			}
+			profile := b.botProfile()
+			base := fmt.Sprintf(chatPrompt, profile.Name)
+			if profile.Instructions != "" {
+				base += "\n\n职责与工作偏好：\n" + profile.Instructions
+			}
+			b.v2.Hermes.RefreshSnapshot(base, staticPeers)
+		}
+		writeJSON(w, map[string]bool{"ok": true}, nil)
 	})
 	mux.HandleFunc("POST /api/v2/bots/{id}/memory", func(w http.ResponseWriter, r *http.Request) {
 		b, rel := bs.acquireBot(r.PathValue("id"))

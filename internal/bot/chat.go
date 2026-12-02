@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"frogbot/internal/host"
@@ -185,24 +186,26 @@ func (b *Bot) runTurnGeneration(pending []Message, generation uint64) {
 			history = append(history, onefrog.Message{Role: role, Content: b.vault.Redact(text)})
 		}
 	}
-	// 动态实时状态放在历史末尾（紧邻本轮用户输入之前），保持 system 提示词和前序历史字节不变，最大化命中 API 前缀缓存。
-	if brief := strings.TrimSpace(b.brief()); brief != "" {
-		history = append(history, onefrog.Message{Role: "user", Content: b.vault.Redact(brief)})
+	// 动态实时状态（含 FOCUS.md 方向便利贴）放在历史末尾（紧邻本轮用户输入之前），保持 system 提示词和前序历史字节不变，最大化命中 API 前缀缓存。
+	briefText := strings.TrimSpace(b.brief())
+	if briefText != "" {
+		history = append(history, onefrog.Message{Role: "user", Content: b.vault.Redact(briefText)})
 	}
 
-	// 当前这一段（一条消息）的内容
+	// 当前这一段（一条消息）的内容；segMu 保证 CLI 大脑的并发 MCP 工具回调与流式 delta 无数据竞争。
+	var segMu sync.Mutex
 	var out, think strings.Builder
 	var thinkStart, thinkEnd time.Time
 	var used []string
 	sent := 0
-	flush := func(final bool, extra string) {
+	flushLocked := func(final bool, extra string) {
 		text := strings.TrimSpace(out.String() + extra)
 		if text == "" {
 			return
 		}
 		m := Message{ID: onefrog.NewID("msg"), Role: "assistant", Text: text, CreatedAt: time.Now()}
 		if final {
-			m.Tools = used
+			m.Tools = slices.Clone(used)
 		}
 		if th := strings.TrimSpace(think.String()); th != "" {
 			if thinkEnd.IsZero() {
@@ -216,6 +219,11 @@ func (b *Bot) runTurnGeneration(pending []Message, generation uint64) {
 		out.Reset()
 		think.Reset()
 		thinkStart, thinkEnd = time.Time{}, time.Time{}
+	}
+	flush := func(final bool, extra string) {
+		segMu.Lock()
+		defer segMu.Unlock()
+		flushLocked(final, extra)
 	}
 	profile := b.botProfile()
 	prompt := fmt.Sprintf(chatPrompt, profile.Name)
@@ -233,49 +241,127 @@ func (b *Bot) runTurnGeneration(pending []Message, generation uint64) {
 	if b.v2 != nil && b.v2.Budget != nil {
 		maxSteps = b.v2.Budget.MaxSteps()
 	}
-	agent := &onefrog.Agent{Provider: provider, Model: model, Tools: b.chatTool, Guard: b.chatG,
-		SystemPrompt: prompt, Memory: b, Heartbeat: time.Hour,
-		StopAfterTools: shouldEndChatTurn,
-		Sink: onefrog.SinkFunc(func(e onefrog.Event) {
-			switch e.Type {
-			case onefrog.EvThinkingDelta:
-				t, _ := e.Data.(map[string]any)["text"].(string)
-				if thinkStart.IsZero() {
-					thinkStart = time.Now()
+	turnInput := b.vault.Redact(strings.Join(input, "\n\n"))
+
+	runAPIAgent := func() error {
+		agent := &onefrog.Agent{Provider: provider, Model: model, Tools: b.chatTool, Guard: b.chatG,
+			SystemPrompt: prompt, Memory: b, Heartbeat: time.Hour,
+			StopAfterTools: shouldEndChatTurn,
+			Sink: onefrog.SinkFunc(func(e onefrog.Event) {
+				segMu.Lock()
+				defer segMu.Unlock()
+				switch e.Type {
+				case onefrog.EvThinkingDelta:
+					t, _ := e.Data.(map[string]any)["text"].(string)
+					if thinkStart.IsZero() {
+						thinkStart = time.Now()
+					}
+					thinkEnd = time.Time{}
+					think.WriteString(t)
+					b.store.Broadcast("chat.thinking", map[string]string{"text": t})
+				case onefrog.EvTextDelta:
+					t, _ := e.Data.(map[string]any)["text"].(string)
+					if !thinkStart.IsZero() && thinkEnd.IsZero() {
+						thinkEnd = time.Now() // 开始回答 = 思考结束
+					}
+					out.WriteString(t)
+					b.store.Broadcast("chat.delta", map[string]string{"text": t})
+				case onefrog.EvToolCall:
+					if !thinkStart.IsZero() && thinkEnd.IsZero() {
+						thinkEnd = time.Now()
+					}
+					flushLocked(false, "") // 工具前说的话立刻单独发出
+					d, _ := e.Data.(map[string]any)
+					name, _ := d["tool"].(string)
+					args, _ := d["args"].(json.RawMessage)
+					if l := toolLabel(name, args); l != "" && !slices.Contains(used, l) {
+						used = append(used, l)
+						b.store.Broadcast("chat.tool", map[string]string{"label": l})
+					}
 				}
-				thinkEnd = time.Time{}
-				think.WriteString(t)
-				b.store.Broadcast("chat.thinking", map[string]string{"text": t})
-			case onefrog.EvTextDelta:
-				t, _ := e.Data.(map[string]any)["text"].(string)
-				if !thinkStart.IsZero() && thinkEnd.IsZero() {
-					thinkEnd = time.Now() // 开始回答 = 思考结束
+			})}
+		_, runErr := agent.Run(ctx, onefrog.Task{ID: onefrog.NewID("turn"), Input: turnInput,
+			History: history, Workspace: b.cfg.Workspace, Policy: onefrog.PolicyNever, MaxSteps: maxSteps})
+		return runErr
+	}
+
+	var err error
+	engine, cliID, cliModel, fallbackAPI := b.resolveChatEngine()
+	if engine == "cli" && b.cliBrain != nil {
+		// Build a compact recent history digest for fresh/rolled-over CLI Brain sessions.
+		var histSB strings.Builder
+		startIdx := 0
+		if len(windowMsgs) > 6 {
+			startIdx = len(windowMsgs) - 6
+		}
+		for _, m := range windowMsgs[startIdx:] {
+			txt := strings.TrimSpace(onefrog.Truncate(msgText(m), 260))
+			if txt == "" {
+				continue
+			}
+			who := map[string]string{"user": "用户", "assistant": "你", "notice": "系统通知"}[m.Role]
+			if who == "" {
+				who = m.Role
+			}
+			fmt.Fprintf(&histSB, "- %s：%s\n", who, b.vault.Redact(txt))
+		}
+		err = b.cliBrain.RunTurn(
+			ctx,
+			cliID,
+			cliModel,
+			prompt,
+			histSB.String(),
+			b.vault.Redact(briefText),
+			turnInput,
+			func(kind, text string) {
+				if text == "" {
+					return
 				}
-				out.WriteString(t)
-				b.store.Broadcast("chat.delta", map[string]string{"text": t})
-			case onefrog.EvToolCall:
+				segMu.Lock()
+				defer segMu.Unlock()
+				if kind == "thinking" {
+					if thinkStart.IsZero() {
+						thinkStart = time.Now()
+					}
+					thinkEnd = time.Time{}
+					think.WriteString(text)
+					b.store.Broadcast("chat.thinking", map[string]string{"text": text})
+					return
+				}
 				if !thinkStart.IsZero() && thinkEnd.IsZero() {
 					thinkEnd = time.Now()
 				}
-				flush(false, "") // 工具前说的话立刻单独发出
-				d, _ := e.Data.(map[string]any)
-				name, _ := d["tool"].(string)
-				args, _ := d["args"].(json.RawMessage)
+				out.WriteString(text)
+				b.store.Broadcast("chat.delta", map[string]string{"text": text})
+			},
+			func(name string, args json.RawMessage) {
+				segMu.Lock()
+				defer segMu.Unlock()
+				if !thinkStart.IsZero() && thinkEnd.IsZero() {
+					thinkEnd = time.Now()
+				}
+				flushLocked(false, "")
 				if l := toolLabel(name, args); l != "" && !slices.Contains(used, l) {
 					used = append(used, l)
 					b.store.Broadcast("chat.tool", map[string]string{"label": l})
 				}
-			}
-		})}
-	turnInput := b.vault.Redact(strings.Join(input, "\n\n"))
-	_, err := agent.Run(ctx, onefrog.Task{ID: onefrog.NewID("turn"), Input: turnInput,
-		History: history, Workspace: b.cfg.Workspace, Policy: onefrog.PolicyNever, MaxSteps: maxSteps})
+			},
+		)
+		if err != nil && ctx.Err() == nil && fallbackAPI && provider != nil && model != "" {
+			err = runAPIAgent()
+		}
+	} else {
+		err = runAPIAgent()
+	}
+
 	if b.v2 != nil && b.v2.Budget != nil {
 		promptEst := host.EstimateTokens(prompt) + host.EstimateTokens(turnInput)
 		for _, hm := range history {
 			promptEst += host.EstimateTokens(hm.Content)
 		}
+		segMu.Lock()
 		compEst := host.EstimateTokens(out.String() + think.String())
+		segMu.Unlock()
 		b.v2.Budget.RecordUsage(promptEst, compEst)
 	}
 	cause := context.Cause(ctx)
@@ -300,7 +386,10 @@ func (b *Bot) runTurnGeneration(pending []Message, generation uint64) {
 		flush(true, extra)
 		return
 	}
-	if out.Len() > 0 || sent == 0 && len(used) > 0 {
+	segMu.Lock()
+	needFinal := out.Len() > 0 || (sent == 0 && len(used) > 0)
+	segMu.Unlock()
+	if needFinal {
 		flush(true, "")
 	}
 }
@@ -394,6 +483,13 @@ func (b *Bot) brief() string {
 				}
 				fmt.Fprintf(&sb, "- %s「%s」下次 %s\n", p.ID, p.Title, p.NextRun.Format("01-02 15:04 MST"))
 			}
+		}
+	}
+	if b.v2 != nil && b.v2.Hermes != nil {
+		if fb := strings.TrimSpace(b.v2.Hermes.FocusBrief()); fb != "" {
+			sb.WriteString("\n")
+			sb.WriteString(fb)
+			sb.WriteString("\n")
 		}
 	}
 	return sb.String()

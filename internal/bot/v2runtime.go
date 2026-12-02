@@ -182,8 +182,26 @@ func openHostRuntime(bs *Bots) (*HostRuntime, error) {
 		if len(cb.ChangedFiles) > 0 {
 			filesStr = strings.Join(cb.ChangedFiles, ", ")
 		}
-		msg := fmt.Sprintf("Coding CLI 任务 %s（%s/%s）已结束，状态：%s，变更文件：%s。\n结论摘要：\n%s\n完整日志：%s",
-			cb.TaskID, cb.CLI, cb.Mode, cb.Status, filesStr, cb.Summary, cb.LogPath)
+		var metaParts []string
+		if cb.Role != "" {
+			metaParts = append(metaParts, "角色："+cb.Role)
+		}
+		if cb.Branch != "" {
+			metaParts = append(metaParts, fmt.Sprintf("分支：%s（基于 %s）", cb.Branch, cb.BaseBranch))
+		}
+		metaLine := ""
+		if len(metaParts) > 0 {
+			metaLine = "\n" + strings.Join(metaParts, " | ")
+		}
+		extraOut := ""
+		if cb.DiffStat != "" {
+			extraOut += "\nDiff 统计：\n" + cb.DiffStat
+		}
+		if cb.StructuredOutput != "" {
+			extraOut += "\n结构化结论(JSON)：\n" + cb.StructuredOutput
+		}
+		msg := fmt.Sprintf("Coding CLI 任务 %s（%s/%s）已结束，状态：%s，变更文件：%s。%s%s\n结论摘要：\n%s\n完整日志：%s",
+			cb.TaskID, cb.CLI, cb.Mode, cb.Status, filesStr, metaLine, extraOut, cb.Summary, cb.LogPath)
 		if b.v2 != nil && b.v2.Actor != nil {
 			_ = b.v2.Actor.Submit(host.ActorEvent{
 				Type:    host.EventTaskCallback,
@@ -348,6 +366,9 @@ func initBotV2(b *Bot, hr *HostRuntime) error {
 	)
 	if err != nil {
 		return err
+	}
+	if bl.FocusPath != "" && hermes.FocusBlock != nil {
+		hermes.FocusBlock.Path = bl.FocusPath
 	}
 
 	budget, err := host.NewBudgetGuard(b.ID(), bl.BudgetPath, bcfg.Budget, bcfg.Timezone)

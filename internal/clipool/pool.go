@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,10 +26,11 @@ import (
 
 const MaxCallbackSummaryChars = 800
 
-// CLITaskRequest requests an async heavy coding/repair job on the LocalCLIPool.
+// CLITaskRequest requests an async heavy coding/repair/review job on the LocalCLIPool.
 type CLITaskRequest struct {
 	BotID          string   `json:"bot_id"`
 	Mode           string   `json:"mode"` // "plan" | "auto"
+	Role           string   `json:"role,omitempty"`
 	CLIPreference  string   `json:"cli_preference,omitempty"`
 	FallbackChain  []string `json:"fallback_chain,omitempty"`
 	TaskPrompt     string   `json:"task_prompt"`
@@ -38,42 +40,67 @@ type CLITaskRequest struct {
 	Priority       Priority `json:"priority,omitempty"`
 	ExecSocketPath string   `json:"exec_socket_path,omitempty"`
 	Tainted        bool     `json:"tainted,omitempty"`
+	UseWorktree    bool     `json:"worktree,omitempty"`
+	BranchHint     string   `json:"branch,omitempty"`
+	BaseRef        string   `json:"base_ref,omitempty"`
+	JSONSchema     string   `json:"json_schema,omitempty"`
+	TargetTaskID   string   `json:"target_task_id,omitempty"`
 }
 
 // CLITaskState tracks the lifecycle of one dispatched Coding CLI task.
 type CLITaskState struct {
-	ID           string    `json:"id"`
-	BotID        string    `json:"bot_id"`
-	CLI          string    `json:"cli"`
-	Mode         string    `json:"mode"`
-	Status       string    `json:"status"` // queued | running | completed | failed | cancelled
-	LogPath      string    `json:"log_path"`
-	PromptBrief  string    `json:"prompt_brief"`
-	StartedAt    time.Time `json:"started_at"`
-	FinishedAt   time.Time `json:"finished_at,omitempty"`
-	ExitCode     int       `json:"exit_code"`
-	Summary      string    `json:"summary,omitempty"`
-	ChangedFiles []string  `json:"changed_files,omitempty"`
-	Error        string    `json:"error,omitempty"`
+	ID               string    `json:"id"`
+	BotID            string    `json:"bot_id"`
+	CLI              string    `json:"cli"`
+	Mode             string    `json:"mode"`
+	Role             string    `json:"role,omitempty"`
+	Status           string    `json:"status"` // queued | running | completed | failed | cancelled
+	LogPath          string    `json:"log_path"`
+	PromptBrief      string    `json:"prompt_brief"`
+	Workspace        string    `json:"workspace,omitempty"`
+	RepoRoot         string    `json:"repo_root,omitempty"`
+	WorktreePath     string    `json:"worktree_path,omitempty"`
+	Branch           string    `json:"branch,omitempty"`
+	BaseBranch       string    `json:"base_branch,omitempty"`
+	TargetTaskID     string    `json:"target_task_id,omitempty"`
+	StartedAt        time.Time `json:"started_at"`
+	FinishedAt       time.Time `json:"finished_at,omitempty"`
+	ExitCode         int       `json:"exit_code"`
+	Summary          string    `json:"summary,omitempty"`
+	DiffStat         string    `json:"diff_stat,omitempty"`
+	StructuredOutput string    `json:"structured_output,omitempty"`
+	ChangedFiles     []string  `json:"changed_files,omitempty"`
+	Merged           bool      `json:"merged,omitempty"`
+	CleanedUp        bool      `json:"cleaned_up,omitempty"`
+	Error            string    `json:"error,omitempty"`
 }
 
 // CLITaskCallback is the condensed <=800-char payload delivered back to the Bot Actor Inbox.
 type CLITaskCallback struct {
-	TaskID       string        `json:"task_id"`
-	BotID        string        `json:"bot_id"`
-	CLI          string        `json:"cli"`
-	Mode         string        `json:"mode"`
-	Status       string        `json:"status"`
-	Summary      string        `json:"summary"`
-	ChangedFiles []string      `json:"changed_files,omitempty"`
-	LogPath      string        `json:"log_path"`
-	Duration     time.Duration `json:"duration"`
-	Error        string        `json:"error,omitempty"`
+	TaskID           string        `json:"task_id"`
+	BotID            string        `json:"bot_id"`
+	CLI              string        `json:"cli"`
+	Mode             string        `json:"mode"`
+	Role             string        `json:"role,omitempty"`
+	Status           string        `json:"status"`
+	Summary          string        `json:"summary"`
+	Branch           string        `json:"branch,omitempty"`
+	BaseBranch       string        `json:"base_branch,omitempty"`
+	WorktreePath     string        `json:"worktree_path,omitempty"`
+	DiffStat         string        `json:"diff_stat,omitempty"`
+	StructuredOutput string        `json:"structured_output,omitempty"`
+	ChangedFiles     []string      `json:"changed_files,omitempty"`
+	LogPath          string        `json:"log_path"`
+	Duration         time.Duration `json:"duration"`
+	Error            string        `json:"error,omitempty"`
 }
 
 // CommandFactory builds the exec.Cmd for a selected CLI + mode + prompt.
 // Overridable in tests to plug in deterministic mock CLIs.
 type CommandFactory func(ctx context.Context, cli, mode, prompt, workspace string) (*exec.Cmd, error)
+
+// CommandFactoryEx is an extended command builder receiving full request options (e.g. JSONSchema).
+type CommandFactoryEx func(ctx context.Context, cli string, req CLITaskRequest, execDir, prompt string) (*exec.Cmd, error)
 
 type activeTask struct {
 	state  CLITaskState
@@ -83,16 +110,17 @@ type activeTask struct {
 }
 
 // LocalCLIPool manages Host-global official Coding CLI execution with OS isolation,
-// workspace_write lease locks, silent log streaming, and <=800-char Actor callbacks.
+// Git worktree parallel isolation, silent log streaming, and <=800-char Actor callbacks.
 type LocalCLIPool struct {
-	Quota         *QuotaManager
-	Leases        *host.LeaseManager
-	Vault         *vault.Vault
-	Isolation     IsolationOptions
-	BuildCommand  CommandFactory
-	ExtraEnv      func() map[string]string
-	OnLogChunk    func(taskID, botID, chunk string)
-	OnComplete    func(cb CLITaskCallback)
+	Quota          *QuotaManager
+	Leases         *host.LeaseManager
+	Vault          *vault.Vault
+	Isolation      IsolationOptions
+	BuildCommand   CommandFactory
+	BuildCommandEx CommandFactoryEx
+	ExtraEnv       func() map[string]string
+	OnLogChunk     func(taskID, botID, chunk string)
+	OnComplete     func(cb CLITaskCallback)
 
 	mu    sync.RWMutex
 	tasks map[string]*activeTask
@@ -101,7 +129,7 @@ type LocalCLIPool struct {
 
 func NewLocalCLIPool(quota *QuotaManager, leases *host.LeaseManager, vlt *vault.Vault, iso IsolationOptions) *LocalCLIPool {
 	if quota == nil {
-		quota = NewQuotaManager(nil, 2, 15.0)
+		quota = NewQuotaManager(nil, 4, 15.0)
 	}
 	if leases == nil {
 		leases = host.NewLeaseManager()
@@ -113,7 +141,6 @@ func NewLocalCLIPool(quota *QuotaManager, leases *host.LeaseManager, vlt *vault.
 		Isolation: iso,
 		tasks:     make(map[string]*activeTask),
 	}
-	p.BuildCommand = defaultCLICommand
 	if quota.AvailabilityCheck == nil {
 		quota.AvailabilityCheck = func(cli string) bool {
 			_, err := agy.ResolveAgentBinary(cli)
@@ -169,14 +196,17 @@ func (p *LocalCLIPool) Dispatch(parentCtx context.Context, req CLITaskRequest) (
 
 	ctx, cancel := context.WithTimeout(parentCtx, time.Duration(req.TimeoutSec)*time.Second)
 	st := CLITaskState{
-		ID:          taskID,
-		BotID:       req.BotID,
-		CLI:         selectedCLI,
-		Mode:        req.Mode,
-		Status:      "queued",
-		LogPath:     logPath,
-		PromptBrief: truncateText(req.TaskPrompt, 120),
-		StartedAt:   time.Now(),
+		ID:           taskID,
+		BotID:        req.BotID,
+		CLI:          selectedCLI,
+		Mode:         req.Mode,
+		Role:         strings.TrimSpace(req.Role),
+		Status:       "queued",
+		LogPath:      logPath,
+		PromptBrief:  truncateText(req.TaskPrompt, 120),
+		Workspace:    req.Workspace,
+		TargetTaskID: strings.TrimSpace(req.TargetTaskID),
+		StartedAt:    time.Now(),
 	}
 	at := &activeTask{state: st, cancel: cancel}
 
@@ -272,10 +302,11 @@ func (p *LocalCLIPool) runTask(ctx context.Context, at *activeTask, req CLITaskR
 	defer at.cancel()
 
 	start := time.Now()
-	finish := func(status string, exitCode int, summary string, changed []string, runErr error) {
+	finish := func(status string, exitCode int, summary, diffStat, structuredOut string, changed []string, runErr error) {
 		summary = strings.TrimSpace(summary)
 		if p.Vault != nil {
 			summary = p.Vault.Scrub(summary)
+			structuredOut = p.Vault.Scrub(structuredOut)
 		}
 		summary = tailRunes(summary, MaxCallbackSummaryChars)
 		errMsg := ""
@@ -289,20 +320,28 @@ func (p *LocalCLIPool) runTask(ctx context.Context, at *activeTask, req CLITaskR
 		at.state.Status = status
 		at.state.ExitCode = exitCode
 		at.state.Summary = summary
+		at.state.DiffStat = diffStat
+		at.state.StructuredOutput = structuredOut
 		at.state.ChangedFiles = changed
 		at.state.Error = errMsg
 		at.state.FinishedAt = time.Now()
 		cb := CLITaskCallback{
-			TaskID:       at.state.ID,
-			BotID:        at.state.BotID,
-			CLI:          at.state.CLI,
-			Mode:         at.state.Mode,
-			Status:       status,
-			Summary:      summary,
-			ChangedFiles: changed,
-			LogPath:      at.state.LogPath,
-			Duration:     time.Since(start),
-			Error:        errMsg,
+			TaskID:           at.state.ID,
+			BotID:            at.state.BotID,
+			CLI:              at.state.CLI,
+			Mode:             at.state.Mode,
+			Role:             at.state.Role,
+			Status:           status,
+			Summary:          summary,
+			Branch:           at.state.Branch,
+			BaseBranch:       at.state.BaseBranch,
+			WorktreePath:     at.state.WorktreePath,
+			DiffStat:         diffStat,
+			StructuredOutput: structuredOut,
+			ChangedFiles:     changed,
+			LogPath:          at.state.LogPath,
+			Duration:         time.Since(start),
+			Error:            errMsg,
 		}
 		p.mu.Unlock()
 		if p.OnComplete != nil {
@@ -310,23 +349,56 @@ func (p *LocalCLIPool) runTask(ctx context.Context, at *activeTask, req CLITaskR
 		}
 	}
 
-	// 1. Acquire workspace_write:<bot> lease lock for auto mode so concurrent edits / cron retries never collide
+	// 1. Optional Git Worktree isolation for true parallel multi-agent editing on the same repo.
+	execDir := req.Workspace
+	var wt WorktreeInfo
+	usingWorktree := false
+	if req.Mode == "auto" && req.UseWorktree && IsGitRepo(req.Workspace) {
+		metaLease, err := p.Leases.Acquire(ctx, host.GitWorktreeMetaResource(req.Workspace), at.state.ID, 60*time.Second)
+		if err != nil {
+			finish("cancelled", -1, "", "", "", nil, fmt.Errorf("等待 Git Worktree 创建锁失败: %w", err))
+			return
+		}
+		wt, err = CreateWorktree(ctx, req.Workspace, at.state.ID, at.state.CLI, req.Role, req.BranchHint, req.BaseRef)
+		metaLease.Release()
+		if err != nil {
+			finish("failed", 1, "", "", "", nil, fmt.Errorf("创建 Git Worktree 失败: %w", err))
+			return
+		}
+		usingWorktree = true
+		execDir = wt.Path
+		p.mu.Lock()
+		at.state.RepoRoot = wt.RepoRoot
+		at.state.WorktreePath = wt.Path
+		at.state.Branch = wt.Branch
+		at.state.BaseBranch = wt.BaseBranch
+		p.mu.Unlock()
+	}
+
+	// 2. Acquire fine-grained write lease: per-worktree when isolated (allows parallel agents!),
+	// or per-bot workspace_write:<bot> when editing directly in the shared workspace.
 	var lease *host.Lease
 	if req.Mode == "auto" {
 		var err error
 		leaseTTL := time.Duration(req.TimeoutSec+60) * time.Second
-		lease, err = p.Leases.Acquire(ctx, host.WorkspaceWriteResource(req.BotID), at.state.ID, leaseTTL)
+		resource := host.WorkspaceWriteResource(req.BotID)
+		if usingWorktree {
+			resource = host.WorktreeWriteResource(wt.Path)
+		}
+		lease, err = p.Leases.Acquire(ctx, resource, at.state.ID, leaseTTL)
 		if err != nil {
-			finish("cancelled", -1, "", nil, fmt.Errorf("等待工作区写入锁失败: %w", err))
+			finish("cancelled", -1, "", "", "", nil, fmt.Errorf("等待工作区写入锁失败: %w", err))
 			return
 		}
 		defer lease.Release()
 	}
 
-	// 2. Acquire priority slot on selected CLI (with one automatic failover retry on mid-run rate limit)
+	// 3. Acquire priority slot on selected CLI (with one automatic failover retry on mid-run rate limit)
 	tried := map[string]bool{}
 	var lastErr error
 	var lastSummary string
+	var lastDiffStat string
+	var lastStructured string
 	var changed []string
 
 	for attempt := 0; attempt < 2; attempt++ {
@@ -345,7 +417,7 @@ func (p *LocalCLIPool) runTask(ctx context.Context, at *activeTask, req CLITaskR
 
 		releaseSlot, err := p.Quota.AcquireSlot(ctx, cli, req.Priority)
 		if err != nil {
-			finish("cancelled", -1, "", nil, err)
+			finish("cancelled", -1, "", "", "", nil, err)
 			return
 		}
 		p.Quota.RecordDispatch(cli)
@@ -353,72 +425,168 @@ func (p *LocalCLIPool) runTask(ctx context.Context, at *activeTask, req CLITaskR
 		at.state.Status = "running"
 		p.mu.Unlock()
 
-		beforeSnap := snapshotWorkspace(req.Workspace)
-		exitCode, tailText, rateLimited, runErr := p.executeOnce(ctx, at, cli, req)
+		beforeSnap := snapshotWorkspace(execDir)
+		exitCode, tailText, fullOut, rateLimited, runErr := p.executeOnce(ctx, at, cli, req, execDir)
 		releaseSlot()
-		changed = diffWorkspace(beforeSnap, snapshotWorkspace(req.Workspace))
+		changed = diffWorkspace(beforeSnap, snapshotWorkspace(execDir))
 		lastSummary = tailText
 		lastErr = runErr
 
+		if req.JSONSchema != "" {
+			lastStructured = extractJSONPayload(fullOut)
+		}
+		if usingWorktree && ctx.Err() == nil && runErr == nil && exitCode == 0 {
+			if wtFiles, wtStat, commitErr := CommitAndDiffWorktree(context.Background(), wt, at.state.ID, cli, req.Role); commitErr == nil {
+				if len(wtFiles) > 0 {
+					changed = wtFiles
+				}
+				lastDiffStat = wtStat
+			}
+		}
+
 		if ctx.Err() != nil {
-			finish("cancelled", exitCode, tailText, changed, ctx.Err())
+			finish("cancelled", exitCode, tailText, lastDiffStat, lastStructured, changed, ctx.Err())
 			return
 		}
 		if runErr == nil && exitCode == 0 {
-			finish("completed", 0, tailText, changed, nil)
+			finish("completed", 0, tailText, lastDiffStat, lastStructured, changed, nil)
 			return
 		}
 		if rateLimited {
 			// Mid-run 429 / rate limit: QuotaManager already placed cli in COOLDOWN; retry on fallback CLI
 			continue
 		}
-		finish("failed", exitCode, tailText, changed, runErr)
+		finish("failed", exitCode, tailText, lastDiffStat, lastStructured, changed, runErr)
 		return
 	}
 
-	finish("failed", 1, lastSummary, changed, lastErr)
+	finish("failed", 1, lastSummary, lastDiffStat, lastStructured, changed, lastErr)
 }
 
-func (p *LocalCLIPool) executeOnce(ctx context.Context, at *activeTask, cli string, req CLITaskRequest) (int, string, bool, error) {
-	augmentedPrompt := buildAugmentedPrompt(req)
-	cmd, err := p.BuildCommand(ctx, cli, req.Mode, augmentedPrompt, req.Workspace)
-	if err != nil {
-		return 1, "", false, err
+// InspectDiff returns the git diff stat and bounded patch of a worktree CLI task.
+func (p *LocalCLIPool) InspectDiff(ctx context.Context, taskID string, maxBytes int) (DiffReport, error) {
+	st, ok := p.Get(taskID)
+	if !ok {
+		return DiffReport{}, fmt.Errorf("未找到 CLI 任务: %s", taskID)
 	}
-	cmd.Dir = req.Workspace
-	cmd.Env = p.buildWorkerEnv(req)
+	return InspectWorktreeDiff(ctx, st.RepoRoot, st.ID, st.BaseBranch, st.Branch, maxBytes)
+}
+
+// MergeTask safely merges a completed worktree CLI task branch back into the repository's main working tree.
+func (p *LocalCLIPool) MergeTask(ctx context.Context, taskID string, cleanup bool) (MergeResult, error) {
+	st, ok := p.Get(taskID)
+	if !ok {
+		return MergeResult{}, fmt.Errorf("未找到 CLI 任务: %s", taskID)
+	}
+	if st.Status == "running" || st.Status == "queued" {
+		return MergeResult{}, fmt.Errorf("任务 %s 仍在运行中，请等待完成后再合并", taskID)
+	}
+	if st.Branch == "" || st.RepoRoot == "" {
+		return MergeResult{}, fmt.Errorf("任务 %s 未使用 Git Worktree 分支，无需合并", taskID)
+	}
+	lease, err := p.Leases.Acquire(ctx, host.WorkspaceMergeResource(st.BotID), "merge_"+taskID, 60*time.Second)
+	if err != nil {
+		return MergeResult{}, fmt.Errorf("等待分支合并锁失败: %w", err)
+	}
+	defer lease.Release()
+
+	res, err := MergeWorktree(ctx, st.RepoRoot, st.WorktreePath, st.BaseBranch, st.Branch, st.ID, cleanup)
+	if err != nil {
+		return res, err
+	}
+	if res.Merged {
+		p.mu.Lock()
+		if at, exists := p.tasks[taskID]; exists {
+			at.state.Merged = true
+			if res.CleanedUp {
+				at.state.CleanedUp = true
+			}
+		}
+		p.mu.Unlock()
+	}
+	return res, nil
+}
+
+// CleanupWorktree removes a task's temporary Git worktree directory and branch.
+func (p *LocalCLIPool) CleanupWorktree(ctx context.Context, taskID string) error {
+	st, ok := p.Get(taskID)
+	if !ok {
+		return fmt.Errorf("未找到 CLI 任务: %s", taskID)
+	}
+	if st.Status == "running" || st.Status == "queued" {
+		return fmt.Errorf("任务 %s 仍在运行中，请先中止再清理", taskID)
+	}
+	if st.RepoRoot == "" {
+		return errors.New("该任务未使用 Git Worktree")
+	}
+	lease, err := p.Leases.Acquire(ctx, host.GitWorktreeMetaResource(st.RepoRoot), "clean_"+taskID, 60*time.Second)
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+
+	if err := CleanupWorktree(ctx, st.RepoRoot, st.WorktreePath, st.Branch); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	if at, exists := p.tasks[taskID]; exists {
+		at.state.CleanedUp = true
+	}
+	p.mu.Unlock()
+	return nil
+}
+
+func (p *LocalCLIPool) executeOnce(ctx context.Context, at *activeTask, cli string, req CLITaskRequest, execDir string) (int, string, string, bool, error) {
+	augmentedPrompt := buildAugmentedPrompt(req)
+	var (
+		cmd *exec.Cmd
+		err error
+	)
+	switch {
+	case p.BuildCommandEx != nil:
+		cmd, err = p.BuildCommandEx(ctx, cli, req, execDir, augmentedPrompt)
+	case p.BuildCommand != nil:
+		cmd, err = p.BuildCommand(ctx, cli, req.Mode, augmentedPrompt, execDir)
+	default:
+		cmd, err = defaultCLICommandEx(ctx, cli, req, execDir, augmentedPrompt)
+	}
+	if err != nil {
+		return 1, "", "", false, err
+	}
+	cmd.Dir = execDir
+	cmd.Env = p.buildWorkerEnv(at.state.ID, req)
 
 	iso := p.Isolation
 	iso.WorkspaceDir = req.Workspace
 	if err := applyIsolation(cmd, iso); err != nil {
-		return 126, "", false, err
+		return 126, "", "", false, err
 	}
 
 	logFile, err := os.OpenFile(at.state.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return 1, "", false, err
+		return 1, "", "", false, err
 	}
 	defer logFile.Close()
-	_, _ = fmt.Fprintf(logFile, "=== Frog Bot V2 CLI Task %s | cli=%s | mode=%s | started=%s ===\n",
-		at.state.ID, cli, req.Mode, time.Now().Format(time.RFC3339))
+	_, _ = fmt.Fprintf(logFile, "=== Frog Bot V2 CLI Task %s | cli=%s | mode=%s | role=%s | dir=%s | started=%s ===\n",
+		at.state.ID, cli, req.Mode, req.Role, execDir, time.Now().Format(time.RFC3339))
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
-		return 1, "", false, err
+		return 1, "", "", false, err
 	}
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
-		return 1, "", false, err
+		return 1, "", "", false, err
 	}
 
 	at.cmdMu.Lock()
 	if ctx.Err() != nil {
 		at.cmdMu.Unlock()
-		return 1, "", false, ctx.Err()
+		return 1, "", "", false, ctx.Err()
 	}
 	if err := cmd.Start(); err != nil {
 		at.cmdMu.Unlock()
-		return 1, "", false, fmt.Errorf("启动 %s 失败: %w", cli, err)
+		return 1, "", "", false, fmt.Errorf("启动 %s 失败: %w", cli, err)
 	}
 	at.cmd = cmd
 	at.cmdMu.Unlock()
@@ -426,9 +594,11 @@ func (p *LocalCLIPool) executeOnce(ctx context.Context, at *activeTask, cli stri
 	var (
 		outMu       sync.Mutex
 		tailLines   []string
+		stdoutBuf   strings.Builder
 		rateLimited bool
 	)
-	consume := func(r io.Reader) {
+	const maxStructuredCapture = 64 << 10
+	consume := func(r io.Reader, isStdout bool) {
 		sc := bufio.NewScanner(r)
 		sc.Buffer(make([]byte, 32*1024), 1024*1024)
 		for sc.Scan() {
@@ -444,6 +614,10 @@ func (p *LocalCLIPool) executeOnce(ctx context.Context, at *activeTask, cli stri
 			}
 			outMu.Lock()
 			_, _ = logFile.WriteString(cleanLine + "\n")
+			if isStdout && req.JSONSchema != "" && stdoutBuf.Len() < maxStructuredCapture {
+				stdoutBuf.WriteString(cleanLine)
+				stdoutBuf.WriteByte('\n')
+			}
 			tailLines = append(tailLines, cleanLine)
 			if len(tailLines) > 40 {
 				tailLines = tailLines[len(tailLines)-40:]
@@ -457,8 +631,8 @@ func (p *LocalCLIPool) executeOnce(ctx context.Context, at *activeTask, cli stri
 
 	var pipeWG sync.WaitGroup
 	pipeWG.Add(2)
-	go func() { defer pipeWG.Done(); consume(stdoutPipe) }()
-	go func() { defer pipeWG.Done(); consume(stderrPipe) }()
+	go func() { defer pipeWG.Done(); consume(stdoutPipe, true) }()
+	go func() { defer pipeWG.Done(); consume(stderrPipe, false) }()
 	pipeWG.Wait()
 
 	waitErr := cmd.Wait()
@@ -477,26 +651,36 @@ func (p *LocalCLIPool) executeOnce(ctx context.Context, at *activeTask, cli stri
 	}
 	outMu.Lock()
 	summary := strings.Join(tailLines, "\n")
+	fullOut := stdoutBuf.String()
 	rl := rateLimited
 	outMu.Unlock()
-	return exitCode, summary, rl, waitErr
+	return exitCode, summary, fullOut, rl, waitErr
 }
 
 func buildAugmentedPrompt(req CLITaskRequest) string {
-	hint := "[Frog Bot 环境提示] 你的工作区被隔离在当前目录。若脚本需要测试包含密钥句柄 {{secret://name}} 的命令，请通过 `frog-exec <命令> [参数]` 调用宿主受控执行桥完成自测，切勿尝试读取宿主目录或打印密钥明文。完成后请用 ≤500 字总结变更与验证结果。\n\n"
-	if req.Mode == "plan" {
-		hint += "[模式: PLAN 只读规划] 仅分析代码并输出清晰修改方案，不要直接修改文件。\n\n"
+	var sb strings.Builder
+	sb.WriteString("[Frog Bot 环境提示] 你的工作区被隔离在当前目录。若脚本需要测试包含密钥句柄 {{secret://name}} 的命令，请通过 `frog-exec <命令> [参数]` 调用宿主受控执行桥完成自测，切勿尝试读取宿主目录或打印密钥明文。")
+	if req.JSONSchema == "" {
+		sb.WriteString("完成后请用 ≤500 字总结变更与验证结果。")
 	}
-	return hint + req.TaskPrompt
+	sb.WriteString("\n\n")
+	if req.Role != "" {
+		fmt.Fprintf(&sb, "[协作角色: %s]\n\n", req.Role)
+	}
+	if req.Mode == "plan" {
+		sb.WriteString("[模式: PLAN 只读规划/审核] 仅分析代码或审查差异，不要直接修改文件。\n\n")
+	}
+	sb.WriteString(req.TaskPrompt)
+	return sb.String()
 }
 
-func (p *LocalCLIPool) buildWorkerEnv(req CLITaskRequest) []string {
+func (p *LocalCLIPool) buildWorkerEnv(taskID string, req CLITaskRequest) []string {
 	drop := map[string]bool{
 		"FROGBOT_MASTER_KEY": true,
 		"FROGBOT_API_KEY":    true,
 		"FROGBOT_PASSWORD":   true,
 	}
-	out := make([]string, 0, 32)
+	out := make([]string, 0, 34)
 	for _, kv := range os.Environ() {
 		k, _, ok := strings.Cut(kv, "=")
 		if !ok || drop[k] {
@@ -508,6 +692,8 @@ func (p *LocalCLIPool) buildWorkerEnv(req CLITaskRequest) []string {
 		out = append(out, "FROG_EXEC_SOCK="+req.ExecSocketPath)
 	}
 	out = append(out, "FROG_BOT_ID="+req.BotID)
+	out = append(out, "FROG_TASK_ID="+taskID)
+	out = append(out, "FROG_WORKER_DEPTH=1")
 	if req.Tainted {
 		out = append(out, "FROG_TAINTED=1")
 	}
@@ -527,12 +713,18 @@ func (p *LocalCLIPool) buildWorkerEnv(req CLITaskRequest) []string {
 	return out
 }
 
-func defaultCLICommand(ctx context.Context, cli, mode, prompt, workspace string) (*exec.Cmd, error) {
+func defaultCLICommandEx(ctx context.Context, cli string, req CLITaskRequest, workspace, prompt string) (*exec.Cmd, error) {
 	exe, err := agy.ResolveAgentBinary(cli)
 	if err != nil {
 		return nil, err
 	}
-	switch strings.ToLower(cli) {
+	return buildCLICommandArgs(ctx, exe, cli, req.Mode, req.JSONSchema, prompt), nil
+}
+
+// buildCLICommandArgs constructs the exact headless argv for each supported specialist Agent CLI.
+func buildCLICommandArgs(ctx context.Context, exe, cli, mode, jsonSchema, prompt string) *exec.Cmd {
+	schema := strings.TrimSpace(jsonSchema)
+	switch strings.ToLower(strings.TrimSpace(cli)) {
 	case "claude":
 		args := []string{"-p", "--output-format", "text"}
 		if mode == "plan" {
@@ -540,8 +732,11 @@ func defaultCLICommand(ctx context.Context, cli, mode, prompt, workspace string)
 		} else {
 			args = append(args, "--dangerously-skip-permissions")
 		}
+		if schema != "" {
+			args = append(args, "--json-schema", schema)
+		}
 		args = append(args, prompt)
-		return exec.CommandContext(ctx, exe, args...), nil
+		return exec.CommandContext(ctx, exe, args...)
 	case "codex":
 		args := []string{"exec"}
 		if mode == "plan" {
@@ -550,18 +745,70 @@ func defaultCLICommand(ctx context.Context, cli, mode, prompt, workspace string)
 			args = append(args, "--full-auto")
 		}
 		args = append(args, prompt)
-		return exec.CommandContext(ctx, exe, args...), nil
+		return exec.CommandContext(ctx, exe, args...)
+	case "agy", "antigravity":
+		args := []string{"-p", prompt, "--output-format", "text"}
+		if mode == "plan" {
+			args = append(args, "--mode", "plan")
+		} else {
+			args = append(args, "--mode", "auto", "--dangerously-skip-permissions")
+		}
+		if schema != "" {
+			args = append(args, "--json-schema", schema)
+		}
+		return exec.CommandContext(ctx, exe, args...)
+	case "grok":
+		args := []string{"-p", prompt}
+		if mode == "plan" {
+			args = append(args, "--permission-mode", "plan")
+		} else {
+			args = append(args, "--permission-mode", "bypassPermissions")
+		}
+		if schema != "" {
+			args = append(args, "--json-schema", schema)
+		} else {
+			args = append(args, "--output-format", "plain")
+		}
+		return exec.CommandContext(ctx, exe, args...)
 	case "gemini":
 		args := []string{"-p", prompt}
 		if mode == "auto" {
 			args = append(args, "--yolo")
 		}
-		return exec.CommandContext(ctx, exe, args...), nil
-	case "grok":
-		return exec.CommandContext(ctx, exe, "-p", prompt), nil
+		return exec.CommandContext(ctx, exe, args...)
 	default:
-		return exec.CommandContext(ctx, exe, "-p", prompt), nil
+		return exec.CommandContext(ctx, exe, "-p", prompt)
 	}
+}
+
+func extractJSONPayload(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if json.Valid([]byte(raw)) {
+		return raw
+	}
+	// Try extracting the last valid JSON object/array from mixed CLI output.
+	for i := len(raw) - 1; i >= 0; i-- {
+		if raw[i] != '}' && raw[i] != ']' {
+			continue
+		}
+		openChar := byte('{')
+		if raw[i] == ']' {
+			openChar = '['
+		}
+		for j := 0; j < i; j++ {
+			if raw[j] == openChar {
+				cand := strings.TrimSpace(raw[j : i+1])
+				if json.Valid([]byte(cand)) {
+					return cand
+				}
+			}
+		}
+		break
+	}
+	return ""
 }
 
 func snapshotWorkspace(root string) map[string]time.Time {
@@ -572,7 +819,7 @@ func snapshotWorkspace(root string) map[string]time.Time {
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == ".git" || name == "node_modules" || name == ".logs" {
+			if name == ".git" || name == "node_modules" || name == ".logs" || name == worktreesDirName {
 				return filepath.SkipDir
 			}
 			return nil

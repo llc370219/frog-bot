@@ -678,8 +678,16 @@ func (bs *Bots) copySettings(fromID, toID string) (APISettings, error) {
 		return APISettings{}, fs.ErrNotExist
 	}
 	src.modelMu.RLock()
-	draft := APISettings{DefaultProviderID: src.defaultChannel, Model: src.chatModel,
-		AgentProviderID: src.agentChannel, AgentModel: src.agentModelName}
+	draft := APISettings{
+		DefaultProviderID:  src.defaultChannel,
+		Model:              src.chatModel,
+		AgentProviderID:    src.agentChannel,
+		AgentModel:         src.agentModelName,
+		ChatEngine:         src.chatEngine,
+		ChatCLI:            src.chatCLI,
+		ChatCLIModel:       src.chatCLIModel,
+		ChatCLIFallbackAPI: src.chatCLIFallbackAPI,
+	}
 	src.modelMu.RUnlock()
 	if !validRoute(dst.pool.public(), draft.DefaultProviderID, draft.Model) {
 		draft.DefaultProviderID, draft.Model = "", ""

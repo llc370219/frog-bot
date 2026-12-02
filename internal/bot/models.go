@@ -31,6 +31,12 @@ type APISettings struct {
 	AgentProviderID   string       `json:"agent_provider_id,omitempty"`
 	AgentModel        string       `json:"agent_model,omitempty"`
 	ProviderID        string       `json:"provider_id,omitempty"`
+	// 第二种工作模式：CLI 大脑模式（chat_engine="cli"），复用本机已登录的 agy / claude CLI
+	// 开一个纯大脑对话，经内置 frog-mcp 管理记忆与派单，不消耗 API Key。
+	ChatEngine         string `json:"chat_engine,omitempty"` // ""|"api"（默认 API 模式） | "cli"（CLI 大脑模式）
+	ChatCLI            string `json:"chat_cli,omitempty"`    // "agy" | "claude"
+	ChatCLIModel       string `json:"chat_cli_model,omitempty"`
+	ChatCLIFallbackAPI bool   `json:"chat_cli_fallback_api,omitempty"`
 	// EnvOverride 表示模型连接由环境变量（BASE_URL / API_KEY / CHAT_MODEL / AGENT_MODEL）提供，
 	// 优先于客户端里保存的渠道；客户端上的修改要等去掉环境变量后才生效。
 	EnvOverride   bool   `json:"env_override,omitempty"`
@@ -232,10 +238,39 @@ func (r settingsReviewer) Review(ctx context.Context, req onefrog.ReviewRequest)
 	return reviewer.Review(ctx, req)
 }
 
+// resolveChatEngine 返回本 Bot 的聊天层工作模式：
+// engine="api"（原有大模型 API）或 engine="cli"（纯大脑 CLI 模式 + 内置 frog-mcp）。
+func (b *Bot) resolveChatEngine() (engine, cliID, cliModel string, fallbackAPI bool) {
+	b.modelMu.RLock()
+	defer b.modelMu.RUnlock()
+	engine = strings.ToLower(strings.TrimSpace(b.chatEngine))
+	if engine != "cli" {
+		return "api", "", "", false
+	}
+	cliID = strings.ToLower(strings.TrimSpace(b.chatCLI))
+	if cliID == "" {
+		cliID = "agy"
+	}
+	return "cli", cliID, strings.TrimSpace(b.chatCLIModel), b.chatCLIFallbackAPI
+}
+
 // GetSettings 返回本 Bot 的模型选择，以及设备上全部 API 渠道（供选择，密钥不回显）。
 func (b *Bot) GetSettings() APISettings {
 	b.modelMu.RLock()
-	s := APISettings{DefaultProviderID: b.defaultChannel, Model: b.chatModel, AgentProviderID: b.agentChannel, AgentModel: b.agentModelName}
+	engine := strings.ToLower(strings.TrimSpace(b.chatEngine))
+	if engine == "" {
+		engine = "api"
+	}
+	s := APISettings{
+		DefaultProviderID:  b.defaultChannel,
+		Model:              b.chatModel,
+		AgentProviderID:    b.agentChannel,
+		AgentModel:         b.agentModelName,
+		ChatEngine:         engine,
+		ChatCLI:            b.chatCLI,
+		ChatCLIModel:       b.chatCLIModel,
+		ChatCLIFallbackAPI: b.chatCLIFallbackAPI,
+	}
 	if s.EnvOverride = b.envModel.provider != nil; s.EnvOverride {
 		s.EnvModel, s.EnvAgentModel = b.envModel.model, b.envAgent.model
 	}

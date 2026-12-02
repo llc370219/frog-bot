@@ -171,3 +171,60 @@ func TestPointerizerAndReadFileLinesAndSkills(t *testing.T) {
 		t.Fatalf("unexpected static index: %s", idx)
 	}
 }
+
+func TestFocusStoreAndCacheStability(t *testing.T) {
+	tmp := t.TempDir()
+	hm, err := NewHermesManager(
+		filepath.Join(tmp, "USER.md"),
+		filepath.Join(tmp, "MEMORY.md"),
+		filepath.Join(tmp, "SOUL.md"),
+		filepath.Join(tmp, "skills"),
+		filepath.Join(tmp, "history.db"),
+		filepath.Join(tmp, "ws"),
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("NewHermesManager: %v", err)
+	}
+	defer hm.Close()
+
+	p1 := hm.FrozenSystemPrefix("BASE", "")
+	if hm.FocusBrief() != "" {
+		t.Fatal("empty FOCUS.md should produce empty FocusBrief")
+	}
+
+	// Set concise focus compass (<= 600 runes)
+	res, err := hm.FocusBlock.Manage("set", "## 主线\n推进多 Agent 并行协同。\n\n## 假设\n先用 agy 当大脑，可随时切换。")
+	if err != nil {
+		t.Fatalf("FocusBlock.Manage set: %v", err)
+	}
+	if res.Usage.UsedChars == 0 || res.Usage.MaxChars != FocusMaxChars {
+		t.Fatalf("unexpected usage: %+v", res.Usage)
+	}
+	// Updating FOCUS.md must NOT mutate FrozenSystemPrefix or mark static snapshot dirty
+	p2 := hm.FrozenSystemPrefix("BASE", "")
+	if p1 != p2 {
+		t.Fatal("FOCUS.md mutation must keep FrozenSystemPrefix byte-identical")
+	}
+	if hm.SnapshotDirty() {
+		t.Fatal("FOCUS.md mutation should not mark static snapshot dirty")
+	}
+	brief := hm.FocusBrief()
+	if !strings.Contains(brief, "推进多 Agent 并行协同") || !strings.Contains(brief, "非死命令") {
+		t.Fatalf("unexpected FocusBrief: %s", brief)
+	}
+
+	// Hard 600-rune cap enforced
+	tooLong := strings.Repeat("方", FocusMaxChars+1)
+	if _, err := hm.FocusBlock.Manage("set", tooLong); err == nil {
+		t.Fatal("expected ErrCapacityExceeded for >600-rune FOCUS.md")
+	}
+
+	// Clear removes FOCUS.md cleanly
+	if _, err := hm.FocusBlock.Manage("clear", ""); err != nil {
+		t.Fatalf("FocusBlock.Manage clear: %v", err)
+	}
+	if hm.FocusBrief() != "" {
+		t.Fatal("FocusBrief should be empty after clear")
+	}
+}

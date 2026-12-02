@@ -101,6 +101,33 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 				return encodePrettyJSON(res), nil
 			}),
 
+		mk("focus_manage",
+			"维护本 Bot 极简的当前大方向与假设便利贴（FOCUS.md，硬上限 600 字），支持 read|set|clear。只记核心主线、3-5 条粗粒度重点与待验证假设，不写细节步骤；方向可变，不破坏 Prompt Cache，下一轮立即在动态上下文生效。",
+			`{"type":"object","properties":{"action":{"type":"string","enum":["read","set","clear"]},"content":{"type":"string"}},"required":["action"]}`,
+			func(ctx context.Context, raw json.RawMessage) (string, error) {
+				if b.v2 == nil || b.v2.Hermes == nil || b.v2.Hermes.FocusBlock == nil {
+					return "", errors.New("FOCUS.md 方向模块未初始化")
+				}
+				v, err := readArgs[struct {
+					Action  string `json:"action"`
+					Content string `json:"content"`
+				}](raw)
+				if err != nil {
+					return "", err
+				}
+				act := strings.ToLower(strings.TrimSpace(v.Action))
+				if act != "" && act != "read" && act != "get" {
+					if err := enforceTaintedAction(ctx, "focus_manage", fmt.Sprintf("%s FOCUS.md: %s", act, v.Content)); err != nil {
+						return "", err
+					}
+				}
+				res, err := b.v2.Hermes.FocusBlock.Manage(v.Action, v.Content)
+				if err != nil {
+					return "", err
+				}
+				return encodePrettyJSON(res), nil
+			}),
+
 		mk("session_search",
 			"基于 SQLite FTS5 (trigram) 对归档的历史对话做中文子串全文检索。",
 			`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}`,
@@ -190,9 +217,9 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 			}),
 
 		mk("dispatch_cli_task",
-			"异步调度降权隔离的本机官方 Coding CLI 池（codex/claude/gemini 原生 auto 或 plan 模式）执行写代码、修脚本等重工任务。立即返回 task_id，中间流静默落盘，完成后回传 ≤800 字结论。",
-			`{"type":"object","properties":{"mode":{"type":"string","enum":["plan","auto"]},"cli_preference":{"type":"string"},"task_prompt":{"type":"string"},"timeout":{"type":"integer"}},"required":["task_prompt"]}`,
-			func(_ context.Context, raw json.RawMessage) (string, error) {
+			"异步调度降权隔离的本机官方 Coding CLI 池（claude/codex/agy/grok/gemini）并行执行开发、文档或审核任务。支持 worktree=true 在独立 Git 分支并行写入互不冲突；审核任务可设 mode=plan + target_task_id 自动附带目标分支 diff，并可选 json_schema 要求结构化结论。立即返回 task_id，完成后回调摘要。",
+			`{"type":"object","properties":{"mode":{"type":"string","enum":["plan","auto"]},"cli_preference":{"type":"string","description":"指定执行器，如 claude|codex|agy|grok|gemini"},"role":{"type":"string","description":"协作角色标签，如 frontend|backend|docs|review"},"worktree":{"type":"boolean","description":"在 Git 仓库中启用独立 worktree 分支隔离，允许多个 Agent 同时写同一仓库（并行改代码时建议 true）"},"branch":{"type":"string","description":"可选自定义分支名后缀"},"target_task_id":{"type":"string","description":"审核类任务可填目标任务 ID，自动附带该任务分支的 git diff"},"json_schema":{"type":"string","description":"可选 JSON Schema 字符串，强制审核/结构化任务输出规范 JSON"},"task_prompt":{"type":"string"},"timeout":{"type":"integer"}},"required":["task_prompt"]}`,
+			func(ctx context.Context, raw json.RawMessage) (string, error) {
 				hr := b.hostRuntime()
 				if hr == nil || hr.CLIPool == nil {
 					return "", errors.New("Host LocalCLIPool 未初始化")
@@ -200,11 +227,23 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 				v, err := readArgs[struct {
 					Mode          string `json:"mode"`
 					CLIPreference string `json:"cli_preference"`
+					Role          string `json:"role"`
+					Worktree      bool   `json:"worktree"`
+					Branch        string `json:"branch"`
+					TargetTaskID  string `json:"target_task_id"`
+					JSONSchema    string `json:"json_schema"`
 					TaskPrompt    string `json:"task_prompt"`
 					Timeout       int    `json:"timeout"`
 				}](raw)
 				if err != nil {
 					return "", err
+				}
+				prompt := strings.TrimSpace(v.TaskPrompt)
+				if v.TargetTaskID != "" {
+					if diffRep, derr := hr.CLIPool.InspectDiff(ctx, v.TargetTaskID, 20<<10); derr == nil {
+						prompt = fmt.Sprintf("%s\n\n=== 目标任务 %s 代码差异（%s -> %s） ===\n变更文件：%s\n\n%s\n\n```diff\n%s\n```",
+							prompt, diffRep.TaskID, diffRep.BaseBranch, diffRep.Branch, strings.Join(diffRep.Files, ", "), diffRep.Stat, diffRep.Patch)
+					}
 				}
 				logsDir := filepath.Join(b.cfg.DataDir, "logs")
 				if b.v2 != nil {
@@ -218,19 +257,121 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 				st, err := hr.CLIPool.Dispatch(hr.ctx, clipool.CLITaskRequest{
 					BotID:          b.ID(),
 					Mode:           v.Mode,
+					Role:           v.Role,
 					CLIPreference:  v.CLIPreference,
-					TaskPrompt:     v.TaskPrompt,
+					TaskPrompt:     prompt,
 					Workspace:      b.cfg.Workspace,
 					LogsDir:        logsDir,
 					TimeoutSec:     v.Timeout,
 					Priority:       clipool.PriorityUser,
 					ExecSocketPath: sock,
 					Tainted:        tainted,
+					UseWorktree:    v.Worktree,
+					BranchHint:     v.Branch,
+					JSONSchema:     v.JSONSchema,
+					TargetTaskID:   v.TargetTaskID,
 				})
 				if err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("已异步派单给 %s（%s 模式），任务 ID：%s。客户端可打开 CLI 抽屉实时查看日志，完成后会自动回调 ≤800 字结论。", st.CLI, st.Mode, st.ID), nil
+				extra := ""
+				if v.Worktree {
+					extra = "（已开启 Git Worktree 并行分支隔离）"
+				}
+				if v.Role != "" {
+					extra += " [角色: " + v.Role + "]"
+				}
+				return fmt.Sprintf("已异步派单给 %s（%s 模式）%s，任务 ID：%s。完成后会自动回调摘要与分支信息。", st.CLI, st.Mode, extra, st.ID), nil
+			}),
+
+		mk("list_cli_tasks",
+			"列出当前 Bot 在 CLI 池中的所有并行 Agent 任务状态（CLI、角色、分支、改动文件、是否已合并）。",
+			`{"type":"object","properties":{"limit":{"type":"integer"}}}`,
+			func(_ context.Context, raw json.RawMessage) (string, error) {
+				hr := b.hostRuntime()
+				if hr == nil || hr.CLIPool == nil {
+					return "", errors.New("Host LocalCLIPool 未初始化")
+				}
+				v, _ := readArgs[struct{ Limit int }](raw)
+				list := hr.CLIPool.List(b.ID())
+				if v.Limit > 0 && len(list) > v.Limit {
+					list = list[:v.Limit]
+				}
+				if len(list) == 0 {
+					return "当前没有 CLI 并行任务记录。", nil
+				}
+				return encodePrettyJSON(list), nil
+			}),
+
+		mk("inspect_cli_diff",
+			"查看某个 Git Worktree CLI 任务分支相对主分支的文件列表、变更统计与代码 diff（用于自检或交给 Grok/审核者）。",
+			`{"type":"object","properties":{"task_id":{"type":"string"},"max_bytes":{"type":"integer"}},"required":["task_id"]}`,
+			func(ctx context.Context, raw json.RawMessage) (string, error) {
+				hr := b.hostRuntime()
+				if hr == nil || hr.CLIPool == nil {
+					return "", errors.New("Host LocalCLIPool 未初始化")
+				}
+				v, err := readArgs[struct {
+					TaskID   string `json:"task_id"`
+					MaxBytes int    `json:"max_bytes"`
+				}](raw)
+				if err != nil {
+					return "", err
+				}
+				rep, err := hr.CLIPool.InspectDiff(ctx, v.TaskID, v.MaxBytes)
+				if err != nil {
+					return "", err
+				}
+				return encodePrettyJSON(rep), nil
+			}),
+
+		mk("merge_cli_task",
+			"将已完成且通过审核的 Git Worktree 任务分支安全合并回主分支（遇冲突会自动回滚并报告冲突文件，不会破坏主工作区）。",
+			`{"type":"object","properties":{"task_id":{"type":"string"},"cleanup":{"type":"boolean","description":"合并成功后是否自动清理该 worktree 和临时分支，默认 true"}},"required":["task_id"]}`,
+			func(ctx context.Context, raw json.RawMessage) (string, error) {
+				hr := b.hostRuntime()
+				if hr == nil || hr.CLIPool == nil {
+					return "", errors.New("Host LocalCLIPool 未初始化")
+				}
+				v, err := readArgs[struct {
+					TaskID  string `json:"task_id"`
+					Cleanup *bool  `json:"cleanup"`
+				}](raw)
+				if err != nil {
+					return "", err
+				}
+				if err := enforceTaintedAction(ctx, "merge_cli_task", "合并分支任务 "+v.TaskID); err != nil {
+					return "", err
+				}
+				cleanup := true
+				if v.Cleanup != nil {
+					cleanup = *v.Cleanup
+				}
+				res, err := hr.CLIPool.MergeTask(ctx, v.TaskID, cleanup)
+				if err != nil {
+					return "", err
+				}
+				return encodePrettyJSON(res), nil
+			}),
+
+		mk("cleanup_cli_worktree",
+			"清理某个任务创建的临时 Git Worktree 目录与分支（放弃改动或合并后清理时调用）。",
+			`{"type":"object","properties":{"task_id":{"type":"string"}},"required":["task_id"]}`,
+			func(ctx context.Context, raw json.RawMessage) (string, error) {
+				hr := b.hostRuntime()
+				if hr == nil || hr.CLIPool == nil {
+					return "", errors.New("Host LocalCLIPool 未初始化")
+				}
+				v, err := readArgs[struct {
+					TaskID string `json:"task_id"`
+				}](raw)
+				if err != nil {
+					return "", err
+				}
+				if err := hr.CLIPool.CleanupWorktree(ctx, v.TaskID); err != nil {
+					return "", err
+				}
+				return "已清理任务 " + v.TaskID + " 的 Git Worktree 与临时分支。", nil
 			}),
 
 		mk("cancel_cli_task",

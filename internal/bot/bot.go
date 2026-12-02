@@ -67,9 +67,14 @@ type Bot struct {
 	agentModelName string // 后台 Agent 的模型，可与聊天层分开
 	envModel       modelConnection // 环境变量提供的模型连接，非空时优先（聊天）
 	envAgent       modelConnection // 环境变量提供的 Agent 连接（AGENT_MODEL，未设时同聊天模型）
-	defaultChannel string // 聊天用的渠道 ID
-	agentChannel   string // Agent 用的渠道 ID
-	modelOwner     *Bot
+	defaultChannel     string // 聊天用的渠道 ID
+	agentChannel       string // Agent 用的渠道 ID
+	chatEngine         string // "api"（默认） | "cli"（CLI 大脑模式）
+	chatCLI            string // "agy" | "claude"
+	chatCLIModel       string
+	chatCLIFallbackAPI bool
+	cliBrain           *cliBrainManager
+	modelOwner         *Bot
 	slots          *taskSlots // 所有 Bot 共用的后台任务并发上限
 	coordinator    *Bots
 	profile        atomic.Pointer[BotProfile]
@@ -193,6 +198,7 @@ func newRuntime(cfg Config, modelOwner *Bot, profile *BotProfile) (*Bot, error) 
 	b.chatG, _ = onefrog.NewGuard(onefrog.Rules{}, nil, nil)
 	b.chatG.Secrets = vlt // 聊天层工具的输出同样脱敏；直接引用密钥的只读调用会被拒绝
 	b.chatTool = onefrog.NewRegistry(b.chatTools()...)
+	b.cliBrain = newCLIBrainManager(b)
 	if err := b.initScheduler(); err != nil {
 		return nil, err
 	}
@@ -228,6 +234,9 @@ func (b *Bot) stop() {
 
 func (b *Bot) Close() {
 	b.stop()
+	if b.cliBrain != nil {
+		b.cliBrain.Close()
+	}
 	if b.v2 != nil {
 		b.v2.Close()
 	}

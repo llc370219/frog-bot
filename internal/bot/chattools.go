@@ -344,6 +344,28 @@ func toolLabel(name string, args json.RawMessage) string {
 		return "请求删除定时计划"
 	case "run_schedule_now":
 		return "立刻执行了定时计划"
+	case "memory_manage":
+		return "更新了长期记忆"
+	case "focus_manage":
+		return "更新了方向便利贴"
+	case "session_search":
+		return "检索了归档历史"
+	case "skill_save":
+		return "沉淀了新技能"
+	case "skill_load":
+		return "读取了技能步骤"
+	case "dispatch_cli_task":
+		return "派出了多 Agent 任务"
+	case "list_cli_tasks":
+		return "查看了并行 Agent 任务"
+	case "inspect_cli_diff":
+		return "查看了任务代码差异"
+	case "merge_cli_task":
+		return "合并了任务分支"
+	case "cleanup_cli_worktree":
+		return "清理了任务工作树"
+	case "cancel_cli_task":
+		return "中止了 CLI 任务"
 	}
 	return ""
 }

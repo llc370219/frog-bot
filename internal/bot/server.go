@@ -117,7 +117,15 @@ func (b *Bot) Handler() http.Handler {
 	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, r *http.Request) {
 		_, chatModel := b.resolveModel(true)
 		_, agentModel := b.resolveModel(false)
+		engine, cliID, cliModel, _ := b.resolveChatEngine()
+		if engine == "cli" {
+			chatModel = "CLI · " + cliID
+			if cliModel != "" {
+				chatModel += " (" + cliModel + ")"
+			}
+		}
 		writeJSON(w, map[string]any{"name": b.botProfile().Name, "chat_model": chatModel, "agent_model": agentModel,
+			"chat_engine": engine, "chat_cli": cliID, "chat_cli_model": cliModel,
 			"policy": b.cfg.Policy, "demo": b.cfg.Demo, "max_concurrent": b.cfg.MaxConcurrent,
 			"stall_sec": int(b.cfg.StallTimeout.Seconds()), "timezone": "Asia/Shanghai", "version": currentVersion()}, nil)
 	})

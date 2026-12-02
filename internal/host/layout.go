@@ -32,10 +32,12 @@ type BotLayout struct {
 	ConfigPath        string // config.yaml
 	SoulPath          string // SOUL.md
 	MemoryPath        string // MEMORY.md
+	FocusPath         string // FOCUS.md (<=600-char living direction & assumptions compass)
 	HistoryDBPath     string // history.db (SQLite FTS5 trigram)
 	BudgetPath        string // budget.json
 	SkillsDir         string // skills/
 	LogsDir           string // logs/
+	BrainDir          string // brain/ (isolated cwd for CLI Brain mode, no source code)
 	BrowserProfileDir string // browser_profile/
 	WorkspaceDir      string // workspace/ (writable by frog-worker)
 }
@@ -168,10 +170,12 @@ func (l Layout) BotDirs(botID, baseOverride, workspaceOverride string) BotLayout
 		ConfigPath:        filepath.Join(base, "config.yaml"),
 		SoulPath:          filepath.Join(base, "SOUL.md"),
 		MemoryPath:        filepath.Join(base, "MEMORY.md"),
+		FocusPath:         filepath.Join(base, "FOCUS.md"),
 		HistoryDBPath:     filepath.Join(base, "history.db"),
 		BudgetPath:        filepath.Join(base, "budget.json"),
 		SkillsDir:         filepath.Join(base, "skills"),
 		LogsDir:           filepath.Join(base, "logs"),
+		BrainDir:          filepath.Join(base, "brain"),
 		BrowserProfileDir: filepath.Join(base, "browser_profile"),
 		WorkspaceDir:      ws,
 	}
@@ -186,6 +190,7 @@ func (bl BotLayout) EnsureBotDirs() error {
 		{bl.BaseDir, 0o700},
 		{bl.SkillsDir, 0o700},
 		{bl.LogsDir, 0o700},
+		{bl.BrainDir, 0o700},
 		{bl.BrowserProfileDir, 0o700},
 		{bl.WorkspaceDir, 0o755}, // writable by low-privilege worker user
 	} {
@@ -205,8 +210,8 @@ func DefaultHostConfig() HostConfig {
 	return HostConfig{
 		NodeName:          name,
 		WorkerUser:        "frog-worker",
-		CLIFallbackChain:  []string{"codex", "claude", "gemini"},
-		CLIMaxConcurrent:  2,
+		CLIFallbackChain:  []string{"codex", "claude", "agy", "gemini", "grok"},
+		CLIMaxConcurrent:  4,
 		CLIReservePercent: 15.0,
 		BrowserIdleSec:    180,
 		GCRetentionDays:   7,

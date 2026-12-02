@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"frogbot/internal/host"
+	"frogbot/internal/mcpbridge"
 	"frogbot/internal/ops"
 	"frogbot/internal/remote"
 	"frogbot/internal/security"
@@ -140,4 +141,15 @@ func v2ExecMain(args []string) {
 	_, _ = os.Stdout.WriteString(resp.Stdout)
 	_, _ = os.Stderr.WriteString(resp.Stderr)
 	os.Exit(resp.ExitCode)
+}
+
+func v2MCPBridgeMain(args []string) {
+	fs := flag.NewFlagSet("mcp-bridge", flag.ExitOnError)
+	endpoint := fs.String("url", env("", "FROG_MCP_URL"), "loopback Frog MCP endpoint URL")
+	token := fs.String("token", env("", "FROG_MCP_TOKEN"), "bearer token")
+	_ = fs.Parse(args)
+	if err := mcpbridge.RunStdioBridge(context.Background(), *endpoint, *token, os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "mcp-bridge: %v\n", err)
+		os.Exit(1)
+	}
 }

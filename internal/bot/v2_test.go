@@ -56,6 +56,16 @@ func TestV2FullStackEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/v2/bots/main/memory failed: %d %s", w.Code, w.Body.String())
 	}
 
+	// 3b. /api/v2/bots/main/focus set & read
+	if w := do("POST", "/api/v2/bots/main/focus", map[string]string{
+		"action": "set", "content": "## 主线\n推进多 Agent 并行协同",
+	}); w.Code != 200 || !strings.Contains(w.Body.String(), "推进多 Agent 并行协同") {
+		t.Fatalf("POST /api/v2/bots/main/focus failed: %d %s", w.Code, w.Body.String())
+	}
+	if w := do("GET", "/api/v2/bots/main/focus", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "推进多 Agent 并行协同") {
+		t.Fatalf("GET /api/v2/bots/main/focus failed: %d %s", w.Code, w.Body.String())
+	}
+
 	// 4. /api/v2/mesh/pair-code
 	if w := do("POST", "/api/v2/mesh/pair-code", map[string]any{}); w.Code != 200 || !strings.Contains(w.Body.String(), "FROG-") {
 		t.Fatalf("POST /api/v2/mesh/pair-code failed: %d %s", w.Code, w.Body.String())

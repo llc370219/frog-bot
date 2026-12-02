@@ -335,6 +335,9 @@ func dispatchCLI(args []string) bool {
 	case "exec":
 		v2ExecMain(rest)
 		return true
+	case "mcp-bridge":
+		v2MCPBridgeMain(rest)
+		return true
 	case "rootd":
 		rootdMain(rest)
 		return true

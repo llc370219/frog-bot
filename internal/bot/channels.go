@@ -67,11 +67,15 @@ type poolFile struct {
 // channelFile 是每个 Bot 自己的模型选择。Providers 只出现在旧版本写的文件里（那时渠道跟着 Bot 走），
 // 读到时会并入共用渠道池，然后改写成只有选择的格式。
 type channelFile struct {
-	Providers       []storedChannel `json:"providers,omitempty"`
-	DefaultID       string          `json:"default_provider_id"`
-	Model           string          `json:"model"`
-	AgentProviderID string          `json:"agent_provider_id,omitempty"`
-	AgentModel      string          `json:"agent_model,omitempty"`
+	Providers          []storedChannel `json:"providers,omitempty"`
+	DefaultID          string          `json:"default_provider_id"`
+	Model              string          `json:"model"`
+	AgentProviderID    string          `json:"agent_provider_id,omitempty"`
+	AgentModel         string          `json:"agent_model,omitempty"`
+	ChatEngine         string          `json:"chat_engine,omitempty"`
+	ChatCLI            string          `json:"chat_cli,omitempty"`
+	ChatCLIModel       string          `json:"chat_cli_model,omitempty"`
+	ChatCLIFallbackAPI bool            `json:"chat_cli_fallback_api,omitempty"`
 }
 
 func openPool(dataDir string, v *vault.Vault) (*channelPool, error) {
@@ -301,6 +305,7 @@ func (b *Bot) loadChannels() error {
 	}
 	b.hasRoutes = true
 	b.defaultChannel, b.chatModel, b.agentChannel, b.agentModelName = f.DefaultID, f.Model, f.AgentProviderID, f.AgentModel
+	b.chatEngine, b.chatCLI, b.chatCLIModel, b.chatCLIFallbackAPI = f.ChatEngine, f.ChatCLI, f.ChatCLIModel, f.ChatCLIFallbackAPI
 	// Older versions shared one route; preserve that behavior on upgrade.
 	if b.agentChannel == "" && b.agentModelName == "" {
 		b.agentChannel, b.agentModelName = b.defaultChannel, b.chatModel
@@ -341,12 +346,29 @@ func validRoute(channels []APIChannel, id, model string) bool {
 	return false
 }
 
-// saveRoutes 保存本 Bot 用哪个渠道的哪个模型（不改渠道本身）。聊天可以留空（例如只用官方订阅 CLI）；
-// Agent 留空时跟聊天相同。
+// saveRoutes 保存本 Bot 的工作模式与模型选择（不改渠道本身）。
+// 支持 Mode 1（api）与 Mode 2（cli：agy / claude 纯大脑模式，零 API Key 即可工作）。
 func (b *Bot) saveRoutes(d APISettings) (APISettings, error) {
 	channels := b.pool.public()
 	chatID, chat := strings.TrimSpace(d.DefaultProviderID), strings.TrimSpace(d.Model)
 	agentID, agent := strings.TrimSpace(d.AgentProviderID), strings.TrimSpace(d.AgentModel)
+	engine := strings.ToLower(strings.TrimSpace(d.ChatEngine))
+	if engine == "" {
+		engine = "api"
+	}
+	if engine != "api" && engine != "cli" {
+		return APISettings{}, fmt.Errorf("未知的聊天工作模式: %s（仅支持 api 或 cli）", engine)
+	}
+	chatCLI := strings.ToLower(strings.TrimSpace(d.ChatCLI))
+	chatCLIModel := strings.TrimSpace(d.ChatCLIModel)
+	if engine == "cli" {
+		if chatCLI == "" {
+			chatCLI = "agy"
+		}
+		if chatCLI != "agy" && chatCLI != "claude" {
+			return APISettings{}, fmt.Errorf("CLI 大脑模式暂不支持 %q（请选择 agy 或 claude）", chatCLI)
+		}
+	}
 	if agentID == "" && agent == "" {
 		agentID, agent = chatID, chat
 	}
@@ -360,14 +382,28 @@ func (b *Bot) saveRoutes(d APISettings) (APISettings, error) {
 		return APISettings{}, errors.New("请为 Agent 选择已启用渠道中的可用模型")
 	}
 	b.modelMu.Lock()
-	err := b.writeRoutes(channelFile{DefaultID: chatID, Model: chat, AgentProviderID: agentID, AgentModel: agent})
+	brainChanged := b.chatEngine != engine || b.chatCLI != chatCLI || b.chatCLIModel != chatCLIModel
+	err := b.writeRoutes(channelFile{
+		DefaultID:          chatID,
+		Model:              chat,
+		AgentProviderID:    agentID,
+		AgentModel:         agent,
+		ChatEngine:         engine,
+		ChatCLI:            chatCLI,
+		ChatCLIModel:       chatCLIModel,
+		ChatCLIFallbackAPI: d.ChatCLIFallbackAPI,
+	})
 	if err == nil {
 		b.hasRoutes = true
 		b.defaultChannel, b.chatModel, b.agentChannel, b.agentModelName = chatID, chat, agentID, agent
+		b.chatEngine, b.chatCLI, b.chatCLIModel, b.chatCLIFallbackAPI = engine, chatCLI, chatCLIModel, d.ChatCLIFallbackAPI
 	}
 	b.modelMu.Unlock()
 	if err != nil {
 		return APISettings{}, err
+	}
+	if brainChanged && b.cliBrain != nil {
+		b.cliBrain.Reset()
 	}
 	return b.GetSettings(), nil
 }

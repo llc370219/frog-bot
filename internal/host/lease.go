@@ -12,8 +12,11 @@ import (
 )
 
 // Standard resource key builders for V2 mutual exclusion leases.
-func WorkspaceWriteResource(botID string) string { return "workspace_write:" + botID }
-func BrowserProfileResource(botID string) string { return "browser_profile:" + botID }
+func WorkspaceWriteResource(botID string) string  { return "workspace_write:" + botID }
+func WorktreeWriteResource(wtPath string) string  { return "worktree_write:" + wtPath }
+func WorkspaceMergeResource(botID string) string  { return "workspace_merge:" + botID }
+func GitWorktreeMetaResource(repo string) string  { return "git_worktree_meta:" + repo }
+func BrowserProfileResource(botID string) string  { return "browser_profile:" + botID }
 
 var ErrLeaseNotHeld = errors.New("lease not held or already expired")
 

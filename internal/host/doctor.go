@@ -81,7 +81,10 @@ func (d *HostDoctor) Diagnose(ctx context.Context) DoctorReport {
 	// 3. OS Isolation (Linux UID / bwrap / Landlock)
 	add(d.checkIsolation())
 
-	// 4. Official Coding CLIs (claude / codex / gemini / agy / pi)
+	// 4. Git & Worktree support (required for parallel multi-agent collaboration)
+	add(checkGitWorktree())
+
+	// 5. Official Coding CLIs (claude / codex / agy / grok / gemini / pi)
 	clis := agy.DiscoverAgents()
 	var installed []string
 	for _, c := range clis {
@@ -110,6 +113,34 @@ func (d *HostDoctor) Diagnose(ctx context.Context) DoctorReport {
 	add(checkBrowserRuntime())
 
 	return rep
+}
+
+func checkGitWorktree() DoctorCheck {
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		return DoctorCheck{
+			ID:         "git_worktree",
+			Name:       "Git 与 Worktree 并行协同",
+			Status:     "warn",
+			Detail:     "未检测到 git，多 Agent 并行写同一仓库时无法启用 worktree 分支隔离",
+			InstallCmd: "sudo apt-get install -y git",
+		}
+	}
+	out, err := exec.Command(gitPath, "--version").CombinedOutput()
+	if err != nil {
+		return DoctorCheck{
+			ID:     "git_worktree",
+			Name:   "Git 与 Worktree 并行协同",
+			Status: "warn",
+			Detail: "git 可执行但版本探测失败: " + strings.TrimSpace(string(out)),
+		}
+	}
+	return DoctorCheck{
+		ID:     "git_worktree",
+		Name:   "Git 与 Worktree 并行协同",
+		Status: "ok",
+		Detail: strings.TrimSpace(string(out)) + " (" + gitPath + ")",
+	}
 }
 
 func checkSQLiteTrigram(ctx context.Context) DoctorCheck {

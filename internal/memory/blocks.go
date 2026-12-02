@@ -280,11 +280,12 @@ func (s *BlockStore) Manage(action, entryID, content string) (ManageResult, erro
 	return res, nil
 }
 
-// HermesManager coordinates USER.md, MEMORY.md, SOUL.md, Skills, HistoryDB, Pointerizer,
+// HermesManager coordinates USER.md, MEMORY.md, SOUL.md, FOCUS.md, Skills, HistoryDB, Pointerizer,
 // and an immutable SessionPromptSnapshot to guarantee 100% Prompt Cache stability during a session.
 type HermesManager struct {
 	UserBlock   *BlockStore
 	MemoryBlock *BlockStore
+	FocusBlock  *FocusStore
 	SoulPath    string
 	Skills      *SkillStore
 	History     *HistoryStore
@@ -300,14 +301,29 @@ func NewHermesManager(userPath, memoryPath, soulPath, skillsDir, historyDBPath, 
 	if err != nil {
 		return nil, err
 	}
+	focusPath := filepath.Join(filepath.Dir(memoryPath), "FOCUS.md")
 	return &HermesManager{
 		UserBlock:   NewBlockStore("user", userPath, UserMaxChars),
 		MemoryBlock: NewBlockStore("memory", memoryPath, MemoryMaxChars),
+		FocusBlock:  NewFocusStore(focusPath, FocusMaxChars),
 		SoulPath:    soulPath,
 		Skills:      NewSkillStore(skillsDir),
 		History:     hist,
 		Pointer:     NewPointerizer(workspace, sum),
 	}, nil
+}
+
+// FocusBrief renders FOCUS.md for dynamic tail injection (e.g. Bot.brief()),
+// keeping FrozenSystemPrefix byte-identical while keeping top-level direction visible every turn.
+func (m *HermesManager) FocusBrief() string {
+	if m == nil || m.FocusBlock == nil {
+		return ""
+	}
+	content, _, err := m.FocusBlock.Read()
+	if err != nil || strings.TrimSpace(content) == "" {
+		return ""
+	}
+	return "## 当前方向与假设（FOCUS.md — 仅作方向参考，非死命令，可随时随进展或用户决策调整）\n" + content
 }
 
 func (m *HermesManager) Close() error {
