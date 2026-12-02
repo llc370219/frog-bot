@@ -49,6 +49,7 @@ coverage/
 .gradle/
 .build/
 xcuserdata/
+ios-claude/frog.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 android/local.properties
 *.jks
 *.keystore
