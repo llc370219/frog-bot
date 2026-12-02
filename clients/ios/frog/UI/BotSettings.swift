@@ -137,11 +137,57 @@ struct BotSettingsView: View {
     private var modelSection: some View {
         Section {
             if let s = settings {
-                if s.channels.filter(\.enabled).isEmpty {
-                    Text("还没有可用的 API 渠道，先到「API 渠道」里添加。").foregroundStyle(Theme.fg3)
+                Picker("工作模式", selection: Binding(
+                    get: { s.isCLIBrain ? "cli" : "api" },
+                    set: { mode in
+                        settings?.chat_engine = mode
+                        if mode == "cli", (settings?.chat_cli ?? "").isEmpty {
+                            settings?.chat_cli = "agy"
+                        }
+                    }
+                )) {
+                    Text("API 模型").tag("api")
+                    Text("CLI 大脑（免 Key）").tag("cli")
+                }
+                .pickerStyle(.segmented)
+
+                if s.isCLIBrain {
+                    Picker("大脑 CLI", selection: Binding(
+                        get: { s.brainCLIID },
+                        set: { settings?.chat_cli = $0 }
+                    )) {
+                        Text("Antigravity (agy)").tag("agy")
+                        Text("Claude Code (claude)").tag("claude")
+                    }
+                    TextField("CLI 模型（可选，留空用默认）", text: Binding(
+                        get: { s.chat_cli_model ?? "" },
+                        set: { settings?.chat_cli_model = $0 }
+                    ))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    if !s.channels.filter(\.enabled).isEmpty {
+                        Toggle("失败自动降级到 API", isOn: Binding(
+                            get: { s.chat_cli_fallback_api ?? false },
+                            set: { settings?.chat_cli_fallback_api = $0 }
+                        ))
+                    }
+                    Button("重置大脑会话并刷新记忆快照") {
+                        Task {
+                            do {
+                                try await session?.resetBrain()
+                                Haptics.success()
+                            } catch {
+                                self.error = error.localizedDescription
+                            }
+                        }
+                    }
                 } else {
-                    RoutePicker(title: "聊天模型", settings: s, selection: routeBinding($settings, chat: true))
-                    RoutePicker(title: "任务模型", settings: s, selection: routeBinding($settings, chat: false))
+                    if s.channels.filter(\.enabled).isEmpty {
+                        Text("还没有可用的 API 渠道，可先添加渠道，或直接切到上方「CLI 大脑」。").foregroundStyle(Theme.fg3)
+                    } else {
+                        RoutePicker(title: "聊天模型", settings: s, selection: routeBinding($settings, chat: true))
+                        RoutePicker(title: "任务模型", settings: s, selection: routeBinding($settings, chat: false))
+                    }
                 }
             } else if loading {
                 HStack { ProgressView(); Text("正在读取模型…").foregroundStyle(Theme.fg3) }
@@ -149,9 +195,11 @@ struct BotSettingsView: View {
                 Text("读不到模型设置").foregroundStyle(Theme.fg3)
             }
         } header: {
-            Text("模型")
+            Text("聊天大脑与模型")
         } footer: {
-            Text("聊天模型负责回话和派活，可以选快一点的；任务模型给后台 Agent 干活用。")
+            Text(settings?.isCLIBrain == true
+                ? "CLI 大脑模式在独立 brain/ 目录运行，物理禁用本地写文件与跑命令，仅通过内置 frog-mcp 管记忆、更新 FOCUS.md 并指挥多 Agent 并行工作。"
+                : "聊天模型负责回话和派活，可以选快一点的；任务模型给后台 Agent 干活用。")
         }
     }
 
@@ -177,8 +225,16 @@ struct BotSettingsView: View {
                     try await model.saveBot(server: server, device: ref.device, existing: profile, name: trimmed, instructions: instructions)
                 }
                 if let session, let s = settings, s != original {
-                    try await session.saveRoutes(chatChannel: s.chatChannelID, chatModel: s.chatModel,
-                                                 agentChannel: s.agentChannelID, agentModel: s.agentModelID)
+                    try await session.saveRoutes(
+                        chatChannel: s.default_provider_id ?? (s.channels.isEmpty ? "" : s.chatChannelID),
+                        chatModel: s.model ?? (s.channels.isEmpty ? "" : s.chatModel),
+                        agentChannel: s.agent_provider_id ?? (s.channels.isEmpty ? "" : s.agentChannelID),
+                        agentModel: s.agent_model ?? (s.channels.isEmpty ? "" : s.agentModelID),
+                        chatEngine: s.isCLIBrain ? "cli" : "api",
+                        chatCLI: s.isCLIBrain ? s.brainCLIID : "",
+                        chatCLIModel: s.isCLIBrain ? (s.chat_cli_model ?? "") : "",
+                        chatCLIFallbackAPI: s.isCLIBrain ? (s.chat_cli_fallback_api ?? false) : false
+                    )
                     original = s
                 }
                 Haptics.success()

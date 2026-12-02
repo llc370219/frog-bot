@@ -60,16 +60,27 @@ struct V2CLITask: Codable, Identifiable, Hashable {
     let botID: String
     let cli: String
     let mode: String
+    let role: String?
     let status: String
     let promptBrief: String?
+    let branch: String?
+    let baseBranch: String?
+    let diffStat: String?
+    let structuredOutput: String?
     let summary: String?
     let changedFiles: [String]?
+    let merged: Bool?
+    let cleanedUp: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, cli, mode, status, summary
+        case id, cli, mode, role, status, branch, summary, merged
         case botID = "bot_id"
         case promptBrief = "prompt_brief"
+        case baseBranch = "base_branch"
+        case diffStat = "diff_stat"
+        case structuredOutput = "structured_output"
         case changedFiles = "changed_files"
+        case cleanedUp = "cleaned_up"
     }
 }
 
@@ -362,6 +373,34 @@ final class GatewayClient {
 
     func cancelCLITask(taskID: String) {
         sendFrame("cli.cancel", payload: ["task_id": taskID])
+    }
+
+    func fetchCLIDiff(_ server: ServerEntry, taskID: String) async throws -> V2CLIDiffReport {
+        try await server.client.get("/api/v2/cli/tasks/\(taskID)/diff")
+    }
+
+    func mergeCLITask(_ server: ServerEntry, taskID: String, cleanup: Bool = true) async throws -> V2CLIMergeResult {
+        struct Body: Encodable { let cleanup: Bool }
+        let res: V2CLIMergeResult = try await server.client.send("POST", "/api/v2/cli/tasks/\(taskID)/merge", body: Body(cleanup: cleanup))
+        await refreshStatusREST(server)
+        return res
+    }
+
+    func cleanupCLIWorktree(_ server: ServerEntry, taskID: String) async throws {
+        try await server.client.post("/api/v2/cli/tasks/\(taskID)/cleanup")
+        await refreshStatusREST(server)
+    }
+
+    func fetchBotMemory(_ server: ServerEntry, botID: String) async throws -> BotMemoryView {
+        try await server.client.get("/api/v2/bots/\(botID)/memory")
+    }
+
+    func saveBotFocus(_ server: ServerEntry, botID: String, content: String, action: String = "set") async throws -> BotFocusResponse {
+        try await server.client.send("POST", "/api/v2/bots/\(botID)/focus", body: ["action": action, "content": content])
+    }
+
+    func resetBotBrain(_ server: ServerEntry, botID: String) async throws {
+        try await server.client.post("/api/v2/bots/\(botID)/brain/reset")
     }
 
     func startVerify(sessionID: String) {

@@ -108,9 +108,9 @@ struct ChatView: View {
                     }
                 }
                 .buttonStyle(IconButtonStyle(size: 26))
-                .help("Frog V2 总控中心（审批 / 过验证 / CLI 日志 / Mesh）")
+                .help("Frog V2 总控中心（审批 / 过验证 / 多 Agent 并行池 / 记忆与方向 / Mesh）")
                 .popover(isPresented: $v2DrawerOpen, arrowEdge: .bottom) {
-                    V2ControlDrawerView(server: session.server)
+                    V2ControlDrawerView(server: session.server, botID: session.ref.bot)
                 }
 
                 Button { trayOpen.toggle() } label: {

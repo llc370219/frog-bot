@@ -117,6 +117,11 @@ struct BotAgentControlPopover: View {
     @Binding var isPresented: Bool
 
     @State private var wsConfig: BotWorkspaceConfig = .default
+    @State private var apiSettings: APISettings?
+    @State private var focusText = ""
+    @State private var focusOriginal = ""
+    @State private var savingFocus = false
+    @State private var savingBrain = false
     @State private var loading = false
     @State private var error: String?
     @State private var editRevision = 0
@@ -169,6 +174,9 @@ struct BotAgentControlPopover: View {
                         .padding(8)
                         .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
+
+                    // 0. 聊天大脑模式 & FOCUS.md 方向便利贴
+                    chatBrainAndFocusSection
 
                     // 1. 控制 Agent（主控 / 开关 / 独立权限模式）
                     BotControlAgentSection(
@@ -239,6 +247,181 @@ struct BotAgentControlPopover: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(Theme.s1)
+    }
+
+    // MARK: 聊天大脑工作模式 & FOCUS.md 方向便利贴
+
+    private var chatBrainAndFocusSection: some View {
+        let isCLI = apiSettings?.isCLIBrain ?? (session.info?.chat_engine == "cli")
+        let cliID = apiSettings?.brainCLIID ?? (session.info?.chat_cli ?? "agy")
+        let focusCount = focusText.trimmingCharacters(in: .whitespacesAndNewlines).count
+        let focusDirty = focusText.trimmingCharacters(in: .whitespacesAndNewlines) != focusOriginal.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("聊天大脑模式")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Theme.fg3)
+                    Spacer()
+                    if savingBrain {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text(isCLI ? "CLI · \(cliID)" : "API 模式")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(isCLI ? Theme.accent : Theme.fg4)
+                    }
+                }
+                .padding(.horizontal, 2)
+
+                VStack(spacing: 8) {
+                    Picker("", selection: Binding(
+                        get: { isCLI ? "cli" : "api" },
+                        set: { mode in switchChatEngine(mode: mode, cli: cliID) }
+                    )) {
+                        Text("API 模型").tag("api")
+                        Text("CLI 大脑（免 Key）").tag("cli")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(savingBrain)
+
+                    if isCLI {
+                        HStack(spacing: 6) {
+                            ForEach([("agy", "Antigravity"), ("claude", "Claude Code")], id: \.0) { id, label in
+                                let active = cliID == id
+                                Button {
+                                    switchChatEngine(mode: "cli", cli: id)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        AgentIcon(id: id, size: 13)
+                                        Text(label)
+                                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .background(active ? Theme.segmentActive : Theme.s3.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(active ? Theme.accent.opacity(0.6) : Theme.line, lineWidth: 0.6))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(savingBrain)
+                            }
+                            Button {
+                                resetBrainNow()
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .frame(width: 26, height: 26)
+                                    .background(Theme.s3.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .help("重置大脑会话并刷新记忆快照")
+                            .disabled(savingBrain)
+                        }
+                    }
+                }
+                .padding(10)
+                .background(Theme.s2.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("FOCUS.md · 当前大方向")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Theme.fg3)
+                    Spacer()
+                    Text("\(focusCount)/600")
+                        .font(.system(size: 10.5).monospacedDigit())
+                        .foregroundStyle(focusCount > 600 ? Theme.danger : Theme.fg4)
+                }
+                .padding(.horizontal, 2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    TextEditor(text: $focusText)
+                        .font(.system(size: 11.5))
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 68)
+                        .padding(6)
+                        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+
+                    HStack(spacing: 6) {
+                        Text("极简主线与假设，不破缓存，下轮生效")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.fg4)
+                            .lineLimit(1)
+                        Spacer()
+                        if !focusOriginal.isEmpty {
+                            Button("清空") { saveFocusNow(clear: true) }
+                                .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
+                                .disabled(savingFocus)
+                        }
+                        Button(savingFocus ? "保存中…" : "保存") { saveFocusNow(clear: false) }
+                            .buttonStyle(PillButtonStyle(kind: .primary, compact: true))
+                            .disabled(savingFocus || !focusDirty || focusCount > 600)
+                    }
+                }
+                .padding(10)
+                .background(Theme.s2.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+            }
+        }
+    }
+
+    private func switchChatEngine(mode: String, cli: String) {
+        savingBrain = true
+        error = nil
+        Task {
+            do {
+                let s = try await session.loadSettings()
+                let saved: APISettings
+                if mode == "cli" {
+                    saved = try await session.setCLIBrain(cli: cli, model: s.chat_cli_model ?? "", fallbackAPI: s.chat_cli_fallback_api ?? false)
+                } else {
+                    saved = try await session.saveRoutes(
+                        chatChannel: s.default_provider_id ?? "",
+                        chatModel: s.model ?? "",
+                        agentChannel: s.agent_provider_id ?? "",
+                        agentModel: s.agent_model ?? "",
+                        chatEngine: "api"
+                    )
+                }
+                apiSettings = saved
+            } catch {
+                self.error = error.localizedDescription
+            }
+            savingBrain = false
+        }
+    }
+
+    private func resetBrainNow() {
+        savingBrain = true
+        error = nil
+        Task {
+            do {
+                try await session.resetBrain()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            savingBrain = false
+        }
+    }
+
+    private func saveFocusNow(clear: Bool) {
+        savingFocus = true
+        error = nil
+        let next = clear ? "" : focusText.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let res = try await session.saveFocus(next, action: clear ? "clear" : "set")
+                focusText = res.content
+                focusOriginal = res.content
+            } catch {
+                self.error = error.localizedDescription
+            }
+            savingFocus = false
+        }
     }
 
     // MARK: 行为与关联项目快捷入口
@@ -441,6 +624,8 @@ struct BotAgentControlPopover: View {
         if forceAgy || workspace.agy.status == nil {
             await workspace.agy.loadAll()
         }
+        async let settingsTask: APISettings? = try? await session.loadSettings()
+        async let memTask: BotMemoryView? = try? await session.loadMemory()
         await session.loadWorkspaceConfig()
         if session.isLocalDevice {
             await workspace.refreshWorkspaceConfigs()
@@ -450,6 +635,13 @@ struct BotAgentControlPopover: View {
         } else {
             guard rev == editRevision else { return }
             wsConfig = session.workspaceConfig
+        }
+        let (st, mv) = await (settingsTask, memTask)
+        if let st { apiSettings = st }
+        if let mv {
+            let fc = mv.focus?.content ?? ""
+            focusText = fc
+            focusOriginal = fc
         }
     }
 

@@ -22,6 +22,11 @@ struct BotSettingsDrawer: View {
     @State private var schedules: [Schedule] = []
     @State private var apiSettings: APISettings?
     @State private var wsConfig: BotWorkspaceConfig = .default
+    @State private var botMemory: BotMemoryView?
+    @State private var focusDraft = ""
+    @State private var showingFocusSheet = false
+    @State private var showingParallelAgentsSheet = false
+    @State private var savingFocus = false
     @State private var switchingModel = false
     @State private var drawerError: String?
 
@@ -100,6 +105,7 @@ struct BotSettingsDrawer: View {
                             }
                             schedulesSection
                             modelSection
+                            focusSection
                             controlAgentSection
                             projectsSection
                             linkedBotsSection
@@ -177,6 +183,12 @@ struct BotSettingsDrawer: View {
         .sheet(isPresented: $showingAddSchedule) {
             quickAddScheduleSheet
         }
+        .sheet(isPresented: $showingFocusSheet) {
+            focusMemorySheet
+        }
+        .sheet(isPresented: $showingParallelAgentsSheet) {
+            IOSParallelAgentsSheet(session: session)
+        }
     }
 
     private func close() {
@@ -192,15 +204,20 @@ struct BotSettingsDrawer: View {
         let hasPendingCfg = session.isLocalDevice && workspace.hasPendingWorkspaceConfig(for: session.ref.bot)
         async let schedTask: [Schedule]? = try? await session.schedules()
         async let setTask: APISettings? = try? await session.loadSettings()
+        async let memTask: BotMemoryView? = try? await session.loadMemory()
         if !hasPendingCfg {
             await session.loadWorkspaceConfig()
         }
         if needAgyLoad {
             await workspace.agy.loadAll()
         }
-        let (s, st) = await (schedTask, setTask)
+        let (s, st, mv) = await (schedTask, setTask, memTask)
         if let s { schedules = s }
         if let st { apiSettings = st }
+        if let mv {
+            botMemory = mv
+            focusDraft = mv.focus?.content ?? ""
+        }
         if hasPendingCfg, let pendingCfg = workspace.workspaceConfigs[session.ref.bot] {
             wsConfig = pendingCfg
         } else {
@@ -400,18 +417,88 @@ struct BotSettingsDrawer: View {
 
     private var modelSection: some View {
         let choices = modelChoices
+        let isCLIBrain = apiSettings?.isCLIBrain ?? (session.info?.chat_engine == "cli")
+        let brainCLI = apiSettings?.brainCLIID ?? (session.info?.chat_cli ?? "agy")
         let currentChannel = apiSettings?.chatChannelID ?? ""
         let currentModel = session.info?.chat_model ?? apiSettings?.chatModel ?? ""
 
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("模型设置") {
+            sectionTitle("聊天大脑与模型") {
                 if switchingModel {
                     ProgressView().controlSize(.mini)
                 }
             }
 
             VStack(spacing: 0) {
-                if choices.isEmpty {
+                Picker("工作模式", selection: Binding(
+                    get: { isCLIBrain ? "cli" : "api" },
+                    set: { mode in
+                        if mode == "cli" {
+                            pickCLIBrain(cli: brainCLI)
+                        } else if let first = choices.first {
+                            pickModel(channelID: first.channelID, model: first.model)
+                        } else {
+                            switchToAPIModeEmpty()
+                        }
+                    }
+                )) {
+                    Text("API 模型").tag("api")
+                    Text("CLI 大脑（免 Key）").tag("cli")
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+
+                Divider().overlay(Theme.line).padding(.leading, 12)
+
+                if isCLIBrain {
+                    ForEach([("agy", "Antigravity (agy)"), ("claude", "Claude Code (claude)")], id: \.0) { cliID, label in
+                        let active = brainCLI == cliID
+                        Button {
+                            pickCLIBrain(cli: cliID)
+                        } label: {
+                            HStack(spacing: 10) {
+                                AgentIcon(id: cliID, size: 22)
+                                Text(label)
+                                    .font(.system(size: 14.5, weight: active ? .semibold : .regular))
+                                    .foregroundStyle(active ? Theme.fg : Theme.fg2)
+                                    .lineLimit(1)
+                                Spacer()
+                                if active {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(Theme.fg)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().overlay(Theme.line).padding(.leading, 12)
+                    }
+
+                    Button {
+                        resetBrainNow()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(Theme.fg3)
+                            Text("重置大脑会话并刷新记忆快照")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(Theme.fg2)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider().overlay(Theme.line).padding(.leading, 12)
+                } else if choices.isEmpty {
                     HStack(spacing: 8) {
                         Text(currentModel.isEmpty ? "未配置 API 渠道模型" : currentModel)
                             .font(.system(size: 14, weight: .medium))
@@ -482,6 +569,206 @@ struct BotSettingsDrawer: View {
             }
             .background(Theme.s2, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+        }
+    }
+
+    private func pickCLIBrain(cli: String) {
+        Haptics.tap()
+        switchingModel = true
+        drawerError = nil
+        Task {
+            do {
+                let saved = try await session.setCLIBrain(
+                    cli: cli,
+                    model: apiSettings?.chat_cli_model ?? "",
+                    fallbackAPI: apiSettings?.chat_cli_fallback_api ?? false
+                )
+                apiSettings = saved
+                Haptics.success()
+            } catch {
+                drawerError = error.localizedDescription
+                Haptics.error()
+            }
+            switchingModel = false
+        }
+    }
+
+    private func switchToAPIModeEmpty() {
+        Haptics.tap()
+        switchingModel = true
+        drawerError = nil
+        Task {
+            do {
+                let s = try await session.loadSettings()
+                let saved = try await session.saveRoutes(
+                    chatChannel: s.default_provider_id ?? "",
+                    chatModel: s.model ?? "",
+                    agentChannel: s.agent_provider_id ?? "",
+                    agentModel: s.agent_model ?? "",
+                    chatEngine: "api"
+                )
+                apiSettings = saved
+                Haptics.success()
+            } catch {
+                drawerError = error.localizedDescription
+                Haptics.error()
+            }
+            switchingModel = false
+        }
+    }
+
+    private func resetBrainNow() {
+        Haptics.tap()
+        switchingModel = true
+        drawerError = nil
+        Task {
+            do {
+                try await session.resetBrain()
+                Haptics.success()
+            } catch {
+                drawerError = error.localizedDescription
+                Haptics.error()
+            }
+            switchingModel = false
+        }
+    }
+
+    // MARK: - 2.5 方向便利贴 FOCUS.md & 记忆快照
+
+    private var focusSection: some View {
+        let preview = (botMemory?.focus?.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let used = botMemory?.focus?.usage?.used_chars ?? preview.count
+
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("方向与记忆 (FOCUS)") {
+                Text("\(used)/600")
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(Theme.fg4)
+            }
+
+            Button {
+                Haptics.tap()
+                focusDraft = botMemory?.focus?.content ?? ""
+                showingFocusSheet = true
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "safari")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.fg2)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(preview.isEmpty ? "尚未填写 FOCUS.md 方向便利贴" : preview)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(preview.isEmpty ? Theme.fg3 : Theme.fg)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                        Text("只记大方向与可变假设，不破坏 Prompt Cache，点击编辑或查看记忆")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.fg4)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.fg4)
+                        .padding(.top, 4)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(Theme.s2, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+        }
+    }
+
+    private var focusMemorySheet: some View {
+        let count = focusDraft.trimmingCharacters(in: .whitespacesAndNewlines).count
+        return NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $focusDraft)
+                        .font(.system(size: 14, design: .monospaced))
+                        .frame(minHeight: 130)
+                } header: {
+                    HStack {
+                        Text("FOCUS.md · 方向便利贴")
+                        Spacer()
+                        Text("\(count) / 600 字")
+                            .foregroundStyle(count > 600 ? Theme.danger : Theme.fg3)
+                    }
+                } footer: {
+                    Text("只放当前主线与待验证假设，不写细任务；方向随时可变，下一轮对话立即生效。")
+                }
+
+                if !focusDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section {
+                        Button("清空 FOCUS.md", role: .destructive) {
+                            saveFocusFromSheet(clear: true)
+                        }
+                        .disabled(savingFocus)
+                    }
+                }
+
+                if let mv = botMemory {
+                    Section("USER.md 共享画像（\(mv.user.usage.used_chars)/\(mv.user.usage.max_chars)）") {
+                        let items = mv.user.entries ?? []
+                        if items.isEmpty {
+                            Text("暂无条目").foregroundStyle(Theme.fg3)
+                        } else {
+                            ForEach(items) { e in
+                                Text("[#\(e.id)] \(e.content)").font(.footnote)
+                            }
+                        }
+                    }
+                    Section("MEMORY.md 核心经验（\(mv.memory.usage.used_chars)/\(mv.memory.usage.max_chars)）") {
+                        let items = mv.memory.entries ?? []
+                        if items.isEmpty {
+                            Text("暂无条目").foregroundStyle(Theme.fg3)
+                        } else {
+                            ForEach(items) { e in
+                                Text("[#\(e.id)] \(e.content)").font(.footnote)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("方向与记忆")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { showingFocusSheet = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(savingFocus ? "保存中…" : "保存") {
+                        saveFocusFromSheet(clear: false)
+                    }
+                    .disabled(savingFocus || count > 600)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .tint(Theme.accent)
+    }
+
+    private func saveFocusFromSheet(clear: Bool) {
+        savingFocus = true
+        let content = clear ? "" : focusDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let res = try await session.saveFocus(content, action: clear ? "clear" : "set")
+                focusDraft = res.content
+                if let mv = try? await session.loadMemory() {
+                    botMemory = mv
+                }
+                Haptics.success()
+                showingFocusSheet = false
+            } catch {
+                drawerError = error.localizedDescription
+                Haptics.error()
+            }
+            savingFocus = false
         }
     }
 
@@ -933,6 +1220,22 @@ struct BotSettingsDrawer: View {
                 }
             }
 
+            HStack(spacing: 10) {
+                Button {
+                    Haptics.tap()
+                    showingParallelAgentsSheet = true
+                } label: {
+                    Label("多 Agent 并行池", systemImage: "arrow.triangle.branch")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(Theme.fg)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10.5)
+                        .background(Theme.s2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+                }
+                .buttonStyle(GlassPressStyle())
+            }
+
             if let onOpenTasks {
                 HStack(spacing: 10) {
                     Button {
@@ -1072,5 +1375,185 @@ struct BotSettingsDrawer: View {
             trailing()
         }
         .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - iOS 多 Agent 并行池与 Worktree 分支管理弹窗
+
+private struct IOSParallelAgentsSheet: View {
+    let session: BotSession
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var tasks: [V2CLITask] = []
+    @State private var loading = true
+    @State private var activeDiff: V2CLIDiffReport?
+    @State private var statusText: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let statusText, !statusText.isEmpty {
+                    Section {
+                        Text(statusText).font(.footnote).foregroundStyle(Theme.fg2)
+                    }
+                }
+                if loading && tasks.isEmpty {
+                    HStack { ProgressView(); Text("正在加载多 Agent 并行任务…").foregroundStyle(Theme.fg3) }
+                } else if tasks.isEmpty {
+                    ContentUnavailableView("暂无多 Agent 并行任务", systemImage: "arrow.triangle.branch", description: Text("Bot 派发给 Claude / Codex / AGY / Grok 的 Worktree 任务会显示在这里"))
+                } else {
+                    ForEach(tasks) { t in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text("\(t.cli) · \(t.mode)")
+                                    .font(.subheadline.weight(.semibold))
+                                if let role = t.role, !role.isEmpty {
+                                    Text(role)
+                                        .font(.caption2.weight(.medium))
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(Theme.accent.opacity(0.14), in: Capsule())
+                                        .foregroundStyle(Theme.accent)
+                                }
+                                Spacer()
+                                Text(t.status)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.fg3)
+                            }
+                            if let branch = t.branch, !branch.isEmpty {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.triangle.branch").font(.caption2)
+                                    Text(branch).font(.caption.monospaced()).lineLimit(1)
+                                    if t.merged == true {
+                                        Text("已合并").font(.caption2.weight(.medium)).foregroundStyle(Theme.ok)
+                                    }
+                                }
+                                .foregroundStyle(Theme.fg3)
+                            }
+                            if let brief = t.prompt_brief, !brief.isEmpty {
+                                Text(brief).font(.caption).foregroundStyle(Theme.fg2).lineLimit(2)
+                            }
+                            if let summary = t.summary, !summary.isEmpty {
+                                Text(summary).font(.caption2.monospaced()).foregroundStyle(Theme.fg3).lineLimit(3)
+                            }
+                            HStack(spacing: 10) {
+                                if let branch = t.branch, !branch.isEmpty {
+                                    Button("查看 Diff") {
+                                        Task {
+                                            do {
+                                                activeDiff = try await session.loadCLIDiff(taskID: t.id)
+                                            } catch {
+                                                statusText = error.localizedDescription
+                                            }
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+
+                                    if t.merged != true {
+                                        Button("合并分支") {
+                                            Task {
+                                                do {
+                                                    let res = try await session.mergeCLITask(taskID: t.id, cleanup: true)
+                                                    statusText = res.summary
+                                                    await reload()
+                                                    Haptics.success()
+                                                } catch {
+                                                    statusText = error.localizedDescription
+                                                    Haptics.error()
+                                                }
+                                            }
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .controlSize(.small)
+                                    }
+                                    if t.cleaned_up != true {
+                                        Button("清理") {
+                                            Task {
+                                                do {
+                                                    try await session.cleanupCLIWorktree(taskID: t.id)
+                                                    statusText = "已清理 Worktree"
+                                                    await reload()
+                                                } catch {
+                                                    statusText = error.localizedDescription
+                                                }
+                                            }
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    }
+                                }
+                                if t.status == "running" || t.status == "queued" {
+                                    Button("叫停", role: .destructive) {
+                                        Task {
+                                            try? await session.cancelCLITask(taskID: t.id)
+                                            await reload()
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle("多 Agent 并行池")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
+                }
+            }
+            .task { await reload() }
+            .sheet(item: Binding(
+                get: { activeDiff.map { DiffSheetBox(report: $0) } },
+                set: { if $0 == nil { activeDiff = nil } }
+            )) { box in
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("\(box.report.base_branch) → \(box.report.branch)")
+                                .font(.footnote.monospaced().weight(.semibold))
+                            if let stat = box.report.stat, !stat.isEmpty {
+                                Text(stat).font(.caption.monospaced()).foregroundStyle(Theme.fg3)
+                            }
+                            Text(box.report.patch ?? "无差异")
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                    }
+                    .navigationTitle("分支代码差异")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { activeDiff = nil }
+                        }
+                    }
+                }
+            }
+        }
+        .tint(Theme.accent)
+    }
+
+    private struct DiffSheetBox: Identifiable {
+        let report: V2CLIDiffReport
+        var id: String { report.task_id + ":" + report.branch }
+    }
+
+    private func reload() async {
+        loading = true
+        defer { loading = false }
+        do {
+            tasks = try await session.loadCLITasks()
+        } catch {
+            statusText = error.localizedDescription
+        }
     }
 }

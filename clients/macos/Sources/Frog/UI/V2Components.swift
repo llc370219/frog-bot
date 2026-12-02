@@ -6,8 +6,14 @@ import SwiftUI
 @MainActor
 struct V2ControlDrawerView: View {
     let server: ServerEntry
+    var botID: String = "main"
     @State private var tab = 0
     @State private var selectedTaskID: String?
+    @State private var taskDiff: V2CLIDiffReport?
+    @State private var cliActionMsg: String?
+    @State private var memoryView: BotMemoryView?
+    @State private var focusDraft = ""
+    @State private var memoryBusy = false
     @State private var captchaText = ""
     @State private var dragStartNorm: CGPoint?
 
@@ -38,8 +44,9 @@ struct V2ControlDrawerView: View {
             Picker("", selection: $tab) {
                 Text("审批 (\(gw.pendingApprovals.count))").tag(0)
                 Text("过验证 (\(gw.verifySessions.count))").tag(1)
-                Text("CLI 日志 (\(gw.cliTasks.count))").tag(2)
-                Text("Mesh (\(gw.meshPeers.count))").tag(3)
+                Text("多 Agent (\(gw.cliTasks.count))").tag(2)
+                Text("记忆/方向").tag(3)
+                Text("Mesh (\(gw.meshPeers.count))").tag(4)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 12)
@@ -52,14 +59,23 @@ struct V2ControlDrawerView: View {
                 case 0: approvalsPane
                 case 1: verifyPane
                 case 2: cliLogsPane
+                case 3: memoryFocusPane
                 default: meshPane
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: 540, height: 460)
+        .frame(width: 620, height: 500)
         .onAppear {
-            Task { await gw.refreshStatusREST(server) }
+            Task {
+                await gw.refreshStatusREST(server)
+                await loadMemoryFocus()
+            }
+        }
+        .onChange(of: tab) { _, next in
+            if next == 3 {
+                Task { await loadMemoryFocus() }
+            }
         }
     }
 
@@ -218,55 +234,266 @@ struct V2ControlDrawerView: View {
         }
     }
 
-    // MARK: 3. 后台任务与 CLI 实时日志抽屉
+    // MARK: 3. 多 Agent 并行池与 Worktree 分支管理
 
     private var cliLogsPane: some View {
-        HSplitView {
+        let selectedTask = gw.cliTasks.first { $0.id == selectedTaskID }
+        return HSplitView {
             List(gw.cliTasks, selection: $selectedTaskID) { t in
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
                         Text("\(t.cli) · \(t.mode)").font(.system(size: 11.5, weight: .semibold))
+                        if let role = t.role, !role.isEmpty {
+                            Text(role)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Theme.accent.opacity(0.14), in: Capsule())
+                                .foregroundStyle(Theme.accent)
+                        }
                         Spacer()
                         Text(t.status).font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    if let branch = t.branch, !branch.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.triangle.branch").font(.system(size: 9))
+                            Text(branch).font(.system(size: 10, design: .monospaced)).lineLimit(1)
+                            if t.merged == true {
+                                Text("已合并")
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(.green)
+                            }
+                        }
+                        .foregroundStyle(.secondary)
                     }
                     Text(t.promptBrief ?? t.id).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .tag(t.id)
             }
-            .frame(minWidth: 165, maxWidth: 210)
+            .frame(minWidth: 185, maxWidth: 235)
             .onChange(of: selectedTaskID) { _, tid in
+                taskDiff = nil
+                cliActionMsg = nil
                 if let tid { gw.subscribeCLILog(taskID: tid) }
             }
 
             VStack(spacing: 0) {
                 if let tid = selectedTaskID {
-                    HStack {
-                        Text(tid).font(.system(size: 11, design: .monospaced))
+                    HStack(spacing: 6) {
+                        Text(tid).font(.system(size: 11, design: .monospaced)).lineLimit(1)
                         Spacer()
-                        Button("紧急叫停 Cancel", role: .destructive) {
+                        if let branch = selectedTask?.branch, !branch.isEmpty {
+                            Button(taskDiff == nil ? "查看 Diff" : "看日志") {
+                                if taskDiff != nil {
+                                    taskDiff = nil
+                                } else {
+                                    Task {
+                                        do {
+                                            taskDiff = try await gw.fetchCLIDiff(server, taskID: tid)
+                                        } catch {
+                                            cliActionMsg = error.localizedDescription
+                                        }
+                                    }
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            if selectedTask?.merged != true {
+                                Button("合并分支") {
+                                    Task {
+                                        do {
+                                            let res = try await gw.mergeCLITask(server, taskID: tid, cleanup: true)
+                                            cliActionMsg = res.summary
+                                        } catch {
+                                            cliActionMsg = error.localizedDescription
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                            if selectedTask?.cleanedUp != true {
+                                Button("清理") {
+                                    Task {
+                                        do {
+                                            try await gw.cleanupCLIWorktree(server, taskID: tid)
+                                            cliActionMsg = "已清理 Worktree"
+                                        } catch {
+                                            cliActionMsg = error.localizedDescription
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        Button("叫停", role: .destructive) {
                             gw.cancelCLITask(taskID: tid)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
                     .padding(8)
+                    if let msg = cliActionMsg, !msg.isEmpty {
+                        Text(msg)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                    }
                     Divider()
                     ScrollView {
-                        Text(gw.cliLogs[tid] ?? "正在加载日志流…")
-                            .font(.system(size: 11, design: .monospaced))
-                            .textSelection(.enabled)
+                        if let diff = taskDiff {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("\(diff.base_branch) → \(diff.branch)（\((diff.files ?? []).count) 个文件）")
+                                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(.green)
+                                if let stat = diff.stat, !stat.isEmpty {
+                                    Text(stat).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
+                                }
+                                Text(diff.patch ?? "无代码差异")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(8)
+                        } else {
+                            Text(gw.cliLogs[tid] ?? selectedTask?.structuredOutput ?? selectedTask?.summary ?? "正在加载日志流…")
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                        }
                     }
                 } else {
-                    Text("选择左侧 CLI 任务查看实时滚动日志").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("选择左侧多 Agent 任务查看实时日志、Git Diff 或合并分支").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    // MARK: 4. FrogLink Mesh 跨服节点漫游
+    // MARK: 4. 记忆与方向（FOCUS.md + USER.md + MEMORY.md）
+
+    private var memoryFocusPane: some View {
+        let count = focusDraft.trimmingCharacters(in: .whitespacesAndNewlines).count
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("FOCUS.md · 当前方向便利贴（Bot: \(botID)）", systemImage: "safari")
+                            .font(.system(size: 12, weight: .semibold))
+                        Spacer()
+                        Text("\(count) / 600 字")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(count > 600 ? Color.red : .secondary)
+                    }
+                    TextEditor(text: $focusDraft)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 100)
+                        .padding(6)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    HStack(spacing: 8) {
+                        Button("保存 FOCUS.md") {
+                            Task { await saveMemoryFocus(clear: false) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(memoryBusy || count > 600)
+
+                        Button("清空") {
+                            Task { await saveMemoryFocus(clear: true) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(memoryBusy)
+
+                        Spacer()
+
+                        Button("重置大脑 / 刷新静态快照") {
+                            Task {
+                                memoryBusy = true
+                                defer { memoryBusy = false }
+                                do {
+                                    try await gw.resetBotBrain(server, botID: botID)
+                                    cliActionMsg = "已重置大脑会话并刷新记忆快照"
+                                } catch {
+                                    cliActionMsg = error.localizedDescription
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(memoryBusy)
+                    }
+                    if let msg = cliActionMsg, !msg.isEmpty {
+                        Text(msg).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(10)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+
+                if let mv = memoryView {
+                    HStack(alignment: .top, spacing: 10) {
+                        memoryCard(title: "USER.md（共享画像）", block: mv.user)
+                        memoryCard(title: "MEMORY.md（本 Bot 经验）", block: mv.memory)
+                    }
+                }
+            }
+            .padding(12)
+        }
+    }
+
+    private func memoryCard(title: String, block: BotMemoryBlockSection) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.system(size: 11.5, weight: .semibold))
+                Spacer()
+                Text("\(block.usage.used_chars)/\(block.usage.max_chars)")
+                    .font(.system(size: 10.5).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            let entries = block.entries ?? []
+            if entries.isEmpty {
+                Text("暂无条目").font(.system(size: 11)).foregroundStyle(.secondary)
+            } else {
+                ForEach(entries) { e in
+                    Text("[#\(e.id)] \(e.content)")
+                        .font(.system(size: 11))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func loadMemoryFocus() async {
+        memoryBusy = true
+        defer { memoryBusy = false }
+        if let mv = try? await gw.fetchBotMemory(server, botID: botID) {
+            memoryView = mv
+            focusDraft = mv.focus?.content ?? ""
+        }
+    }
+
+    private func saveMemoryFocus(clear: Bool) async {
+        memoryBusy = true
+        defer { memoryBusy = false }
+        do {
+            let content = clear ? "" : focusDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let res = try await gw.saveBotFocus(server, botID: botID, content: content, action: clear ? "clear" : "set")
+            focusDraft = res.content
+            cliActionMsg = res.note ?? "FOCUS.md 已更新"
+            await loadMemoryFocus()
+        } catch {
+            cliActionMsg = error.localizedDescription
+        }
+    }
+
+    // MARK: 5. FrogLink Mesh 跨服节点漫游
 
     private var meshPane: some View {
         ScrollView {

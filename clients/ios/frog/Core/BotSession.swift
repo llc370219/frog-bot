@@ -523,19 +523,106 @@ final class BotSession {
         return saved
     }
 
-    /// 只保存这个 Bot 用哪个渠道的哪个模型（渠道本身整台设备共用）
+    private struct RoutesPayload: Encodable {
+        var default_provider_id: String
+        var model: String
+        var agent_provider_id: String
+        var agent_model: String
+        var chat_engine: String
+        var chat_cli: String
+        var chat_cli_model: String
+        var chat_cli_fallback_api: Bool
+    }
+
+    /// 只保存这个 Bot 的工作模式与模型选择（渠道本身整台设备共用）
     @discardableResult
-    func saveRoutes(chatChannel: String, chatModel: String, agentChannel: String, agentModel: String) async throws -> APISettings {
-        let body = ["default_provider_id": chatChannel, "model": chatModel, "agent_provider_id": agentChannel, "agent_model": agentModel]
+    func saveRoutes(
+        chatChannel: String,
+        chatModel: String,
+        agentChannel: String,
+        agentModel: String,
+        chatEngine: String = "api",
+        chatCLI: String = "",
+        chatCLIModel: String = "",
+        chatCLIFallbackAPI: Bool = false
+    ) async throws -> APISettings {
+        let body = RoutesPayload(
+            default_provider_id: chatChannel,
+            model: chatModel,
+            agent_provider_id: agentChannel,
+            agent_model: agentModel,
+            chat_engine: chatEngine,
+            chat_cli: chatCLI,
+            chat_cli_model: chatCLIModel,
+            chat_cli_fallback_api: chatCLIFallbackAPI
+        )
         let saved: APISettings = try await client.send("POST", basePath + "/settings/routes", body: body)
         await loadInfo()
         return saved
     }
 
-    /// 换聊天模型：任务模型保持不变
+    /// 换聊天模型（切回 API 模式）：任务模型保持不变
     func setChatModel(channel: String, model: String) async throws {
         let s = try await loadSettings()
-        try await saveRoutes(chatChannel: channel, chatModel: model, agentChannel: s.agentChannelID, agentModel: s.agentModelID)
+        try await saveRoutes(
+            chatChannel: channel,
+            chatModel: model,
+            agentChannel: s.agentChannelID,
+            agentModel: s.agentModelID,
+            chatEngine: "api"
+        )
+    }
+
+    /// 切换为第二种工作模式（CLI 大脑模式：agy / claude，免 API Key）
+    @discardableResult
+    func setCLIBrain(cli: String, model: String = "", fallbackAPI: Bool = false) async throws -> APISettings {
+        let s = try await loadSettings()
+        return try await saveRoutes(
+            chatChannel: s.default_provider_id ?? "",
+            chatModel: s.model ?? "",
+            agentChannel: s.agent_provider_id ?? "",
+            agentModel: s.agent_model ?? "",
+            chatEngine: "cli",
+            chatCLI: cli,
+            chatCLIModel: model,
+            chatCLIFallbackAPI: fallbackAPI
+        )
+    }
+
+    // MARK: Bot 记忆、FOCUS.md 方向便利贴、大脑重置与多 Agent Worktree 管理
+
+    func loadMemory() async throws -> BotMemoryView {
+        try await client.get("/api/v2/bots/\(ref.bot)/memory")
+    }
+
+    @discardableResult
+    func saveFocus(_ content: String, action: String = "set") async throws -> BotFocusResponse {
+        try await client.send("POST", "/api/v2/bots/\(ref.bot)/focus", body: ["action": action, "content": content])
+    }
+
+    func resetBrain() async throws {
+        try await client.post("/api/v2/bots/\(ref.bot)/brain/reset")
+    }
+
+    func loadCLITasks() async throws -> [V2CLITask] {
+        try await client.get("/api/v2/cli/tasks?bot_id=\(ref.bot)")
+    }
+
+    func loadCLIDiff(taskID: String) async throws -> V2CLIDiffReport {
+        try await client.get("/api/v2/cli/tasks/\(taskID)/diff")
+    }
+
+    func mergeCLITask(taskID: String, cleanup: Bool = true) async throws -> V2CLIMergeResult {
+        struct Body: Encodable { let cleanup: Bool }
+        return try await client.send("POST", "/api/v2/cli/tasks/\(taskID)/merge", body: Body(cleanup: cleanup))
+    }
+
+    func cleanupCLIWorktree(taskID: String) async throws {
+        try await client.post("/api/v2/cli/tasks/\(taskID)/cleanup")
+    }
+
+    func cancelCLITask(taskID: String) async throws {
+        try await client.post("/api/v2/cli/tasks/\(taskID)/cancel")
     }
 
     /// 提权状态和开关（整台服务器共用；设备互联不转发，只能管这台服务器本机）。

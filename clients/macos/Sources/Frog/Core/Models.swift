@@ -26,6 +26,9 @@ struct BotInfo: Codable {
     var name: String?
     var chat_model: String?
     var agent_model: String?
+    var chat_engine: String?
+    var chat_cli: String?
+    var chat_cli_model: String?
     var policy: String?
     var max_concurrent: Int?
     var stall_sec: Int?
@@ -265,6 +268,10 @@ struct APISettings: Codable, Hashable {
     var default_provider_id: String?
     var agent_provider_id: String?
     var agent_model: String?
+    var chat_engine: String?
+    var chat_cli: String?
+    var chat_cli_model: String?
+    var chat_cli_fallback_api: Bool?
     var env_override: Bool?
 
     var channels: [APIChannel] { providers ?? [] }
@@ -272,6 +279,11 @@ struct APISettings: Codable, Hashable {
     var agentChannelID: String { agent_provider_id ?? chatChannelID }
     var chatModel: String { model ?? "" }
     var agentModelID: String { agent_model ?? chatModel }
+    var isCLIBrain: Bool { (chat_engine ?? "api").lowercased() == "cli" }
+    var brainCLIID: String {
+        let v = (chat_cli ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return v.isEmpty ? "agy" : v
+    }
 
     func channel(_ id: String) -> APIChannel? { channels.first { $0.id == id } }
 
@@ -279,14 +291,81 @@ struct APISettings: Codable, Hashable {
     func draft() -> APISettings {
         var d = self
         d.providers = channels
-        d.default_provider_id = chatChannelID
-        d.agent_provider_id = agentChannelID
-        d.agent_model = agentModelID
-        d.base_url = channel(chatChannelID)?.base_url ?? ""
+        d.default_provider_id = default_provider_id ?? (channels.isEmpty ? "" : chatChannelID)
+        d.agent_provider_id = agent_provider_id ?? (channels.isEmpty ? "" : agentChannelID)
+        d.agent_model = agent_model ?? (channels.isEmpty ? "" : agentModelID)
+        d.chat_engine = isCLIBrain ? "cli" : "api"
+        d.chat_cli = isCLIBrain ? brainCLIID : ""
+        d.chat_cli_model = isCLIBrain ? (chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        d.chat_cli_fallback_api = isCLIBrain ? (chat_cli_fallback_api ?? false) : false
+        d.base_url = channel(d.default_provider_id ?? "")?.base_url ?? ""
         d.has_api_key = nil
         d.env_override = nil
         return d
     }
+}
+
+struct BotFocusUsage: Codable, Hashable {
+    var used_chars: Int
+    var max_chars: Int
+    var ratio: Double?
+    var near_capacity: Bool?
+}
+
+struct BotFocusResponse: Codable, Hashable {
+    var action: String?
+    var content: String
+    var usage: BotFocusUsage
+    var note: String?
+}
+
+struct BotMemoryEntry: Codable, Hashable, Identifiable {
+    var id: String
+    var content: String
+}
+
+struct BotMemoryBlockUsage: Codable, Hashable {
+    var used_chars: Int
+    var max_chars: Int
+}
+
+struct BotMemoryBlockSection: Codable, Hashable {
+    var usage: BotMemoryBlockUsage
+    var entries: [BotMemoryEntry]?
+}
+
+struct BotFocusSection: Codable, Hashable {
+    var content: String?
+    var usage: BotFocusUsage?
+}
+
+struct BotMemoryView: Codable, Hashable {
+    var user: BotMemoryBlockSection
+    var memory: BotMemoryBlockSection
+    var focus: BotFocusSection?
+    var history_count: Int?
+    var dirty: Bool?
+}
+
+struct V2CLIDiffReport: Codable, Hashable {
+    var task_id: String
+    var base_branch: String
+    var branch: String
+    var files: [String]?
+    var stat: String?
+    var patch: String?
+    var truncated: Bool?
+}
+
+struct V2CLIMergeResult: Codable, Hashable {
+    var task_id: String
+    var branch: String
+    var base_branch: String
+    var merged: Bool
+    var conflicted: Bool?
+    var conflict_files: [String]?
+    var cleaned_up: Bool?
+    var summary: String
 }
 
 /// 拉取模型列表 / 测试连接时用的请求体

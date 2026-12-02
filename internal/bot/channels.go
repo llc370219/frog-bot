@@ -416,7 +416,9 @@ func (b *Bot) saveChannels(d APISettings) (APISettings, error) {
 		preview = append(preview, c)
 	}
 	if len(preview) > 0 {
-		if !validRoute(preview, d.DefaultProviderID, strings.TrimSpace(d.Model)) {
+		isCLI := strings.EqualFold(strings.TrimSpace(d.ChatEngine), "cli")
+		if (!isCLI || d.DefaultProviderID != "" || strings.TrimSpace(d.Model) != "") &&
+			!validRoute(preview, d.DefaultProviderID, strings.TrimSpace(d.Model)) {
 			return APISettings{}, errors.New("请为默认模型选择已启用渠道中的可用模型")
 		}
 		if (d.AgentProviderID != "" || d.AgentModel != "") && !validRoute(preview, d.AgentProviderID, strings.TrimSpace(d.AgentModel)) {

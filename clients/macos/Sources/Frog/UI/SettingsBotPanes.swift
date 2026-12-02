@@ -55,11 +55,12 @@ struct ChannelsPane: View {
                 VStack(spacing: 8) {
                     Image(systemName: "powerplug").font(.system(size: 22)).foregroundStyle(Theme.fg4)
                     Text("还没有 API 渠道").font(.system(size: 13, weight: .medium))
-                    Text("添加服务商或本地模型接口，然后选聊天和任务用的模型。").font(.system(size: 12)).foregroundStyle(Theme.fg3)
+                    Text("添加服务商或本地模型接口，也可以直接下方切换「CLI 大脑模式」免 API Key 使用。").font(.system(size: 12)).foregroundStyle(Theme.fg3)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 30)
+                .padding(.vertical, 24)
                 .card(fill: Theme.groupFill, border: Theme.line)
+                routes(s)
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(s.channels) { ch in
@@ -74,13 +75,78 @@ struct ChannelsPane: View {
 
     @ViewBuilder
     private func routes(_ s: APISettings) -> some View {
-        GroupHeader(text: "「\(session.profile.name)」用的模型")
+        GroupHeader(text: "「\(session.profile.name)」的聊天大脑与模型")
         FormGroup {
-            FormRow(title: "聊天模型") { RoutePicker(settings: s, chat: true, draft: $draft) }
-            RowDivider()
-            FormRow(title: "任务模型（Agent API）") { RoutePicker(settings: s, chat: false, draft: $draft) }
+            FormRow(title: "工作模式") {
+                Picker("", selection: Binding(
+                    get: { s.isCLIBrain ? "cli" : "api" },
+                    set: { mode in
+                        draft?.chat_engine = mode
+                        if mode == "cli", (draft?.chat_cli ?? "").isEmpty {
+                            draft?.chat_cli = "agy"
+                        }
+                        message = nil
+                    }
+                )) {
+                    Text("API 模型").tag("api")
+                    Text("CLI 大脑（免 Key）").tag("cli")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
+            }
+            if s.isCLIBrain {
+                RowDivider()
+                FormRow(title: "大脑 CLI") {
+                    Picker("", selection: Binding(
+                        get: { s.brainCLIID },
+                        set: { draft?.chat_cli = $0; message = nil }
+                    )) {
+                        Text("Antigravity (agy)").tag("agy")
+                        Text("Claude Code (claude)").tag("claude")
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                RowDivider()
+                FormRow(title: "CLI 模型（可选）") {
+                    TextField("留空使用 CLI 默认模型", text: Binding(
+                        get: { s.chat_cli_model ?? "" },
+                        set: { draft?.chat_cli_model = $0; message = nil }
+                    ))
+                    .textFieldStyle(.plain)
+                    .frame(width: 220)
+                    .multilineTextAlignment(.trailing)
+                }
+                RowDivider()
+                FormRow(title: "失败自动降级 API") {
+                    Toggle("", isOn: Binding(
+                        get: { s.chat_cli_fallback_api ?? false },
+                        set: { draft?.chat_cli_fallback_api = $0; message = nil }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .labelsHidden()
+                    .disabled(s.channels.isEmpty)
+                }
+                RowDivider()
+                FormRow(title: "大脑会话") {
+                    Button("重置会话并刷新记忆快照") { resetBrainSession() }
+                        .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
+                        .disabled(busy)
+                }
+            } else if !s.channels.isEmpty {
+                RowDivider()
+                FormRow(title: "聊天模型") { RoutePicker(settings: s, chat: true, draft: $draft) }
+            }
+            if !s.channels.isEmpty {
+                RowDivider()
+                FormRow(title: "任务模型（Agent API）") { RoutePicker(settings: s, chat: false, draft: $draft) }
+            }
         }
-        Caption(text: "聊天模型负责回话和派活；任务模型给后台 Agent 用。如果在「Agent」里选了 Codex CLI 或 Claude Code，任务会改用 CLI 自己的账户和模型。接口由服务器访问，localhost 指的是「\(session.deviceName)」本身。")
+        Caption(text: s.isCLIBrain
+            ? "CLI 大脑模式在独立 brain/ 目录运行，物理禁用 CLI 本地写文件与跑命令，仅通过内置 frog-mcp 管记忆、更新 FOCUS.md 并派发多 Agent 并行工作。"
+            : "聊天模型负责回话和派活；任务模型给后台 Agent 用。接口由服务器访问，localhost 指的是「\(session.deviceName)」本身。")
     }
 
     private var footer: some View {
@@ -105,11 +171,30 @@ struct ChannelsPane: View {
 
     private var valid: Bool {
         guard let d = draft else { return false }
+        if d.isCLIBrain {
+            guard d.brainCLIID == "agy" || d.brainCLIID == "claude" else { return false }
+            if d.channels.isEmpty { return true }
+            return d.channels.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespaces).isEmpty && !$0.base_url.trimmingCharacters(in: .whitespaces).isEmpty })
+        }
         if d.channels.isEmpty { return true }
         guard d.channels.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespaces).isEmpty && !$0.base_url.trimmingCharacters(in: .whitespaces).isEmpty }) else { return false }
         guard let chat = d.channel(d.chatChannelID), chat.enabled, chat.visibleModels.contains(d.chatModel) else { return false }
         guard let agent = d.channel(d.agentChannelID), agent.enabled, agent.visibleModels.contains(d.agentModelID) else { return false }
         return true
+    }
+
+    private func resetBrainSession() {
+        busy = true
+        message = nil
+        Task {
+            do {
+                try await session.resetBrain()
+                message = ("已重置大脑会话并刷新静态记忆快照。", false)
+            } catch {
+                message = (error.localizedDescription, true)
+            }
+            busy = false
+        }
     }
 
     private func load() async {
