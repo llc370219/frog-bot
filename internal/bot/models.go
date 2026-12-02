@@ -36,6 +36,7 @@ type APISettings struct {
 	ChatEngine         string `json:"chat_engine,omitempty"` // ""|"api"（默认 API 模式） | "cli"（CLI 大脑模式）
 	ChatCLI            string `json:"chat_cli,omitempty"`    // "agy" | "claude"
 	ChatCLIModel       string `json:"chat_cli_model,omitempty"`
+	ChatCLIEffort      string `json:"chat_cli_effort,omitempty"`
 	ChatCLIFallbackAPI bool   `json:"chat_cli_fallback_api,omitempty"`
 	// EnvOverride 表示模型连接由环境变量（BASE_URL / API_KEY / CHAT_MODEL / AGENT_MODEL）提供，
 	// 优先于客户端里保存的渠道；客户端上的修改要等去掉环境变量后才生效。
@@ -240,18 +241,18 @@ func (r settingsReviewer) Review(ctx context.Context, req onefrog.ReviewRequest)
 
 // resolveChatEngine 返回本 Bot 的聊天层工作模式：
 // engine="api"（原有大模型 API）或 engine="cli"（纯大脑 CLI 模式 + 内置 frog-mcp）。
-func (b *Bot) resolveChatEngine() (engine, cliID, cliModel string, fallbackAPI bool) {
+func (b *Bot) resolveChatEngine() (engine, cliID, cliModel, cliEffort string, fallbackAPI bool) {
 	b.modelMu.RLock()
 	defer b.modelMu.RUnlock()
 	engine = strings.ToLower(strings.TrimSpace(b.chatEngine))
 	if engine != "cli" {
-		return "api", "", "", false
+		return "api", "", "", "", false
 	}
 	cliID = strings.ToLower(strings.TrimSpace(b.chatCLI))
 	if cliID == "" {
 		cliID = "agy"
 	}
-	return "cli", cliID, strings.TrimSpace(b.chatCLIModel), b.chatCLIFallbackAPI
+	return "cli", cliID, strings.TrimSpace(b.chatCLIModel), strings.ToLower(strings.TrimSpace(b.chatCLIEffort)), b.chatCLIFallbackAPI
 }
 
 // GetSettings 返回本 Bot 的模型选择，以及设备上全部 API 渠道（供选择，密钥不回显）。
@@ -269,6 +270,7 @@ func (b *Bot) GetSettings() APISettings {
 		ChatEngine:         engine,
 		ChatCLI:            b.chatCLI,
 		ChatCLIModel:       b.chatCLIModel,
+		ChatCLIEffort:      b.chatCLIEffort,
 		ChatCLIFallbackAPI: b.chatCLIFallbackAPI,
 	}
 	if s.EnvOverride = b.envModel.provider != nil; s.EnvOverride {

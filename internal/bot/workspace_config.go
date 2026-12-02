@@ -11,11 +11,13 @@ import (
 	"frogbot/internal/atomicfile"
 )
 
-// BotAgentBinding 保存单个 Bot 对某个 Coding CLI Agent 的启用与权限设置。
+// BotAgentBinding 保存单个 Bot 对某个 Coding CLI Agent 的启用、权限、默认模型与思考力度设置。
 type BotAgentBinding struct {
 	ID         string `json:"id"`
 	Enabled    bool   `json:"enabled"`
 	Permission string `json:"permission,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
 }
 
 // BotProjectLink 保存 Bot 关联的项目文件夹及其可写权限。
@@ -59,6 +61,8 @@ func normalizeWorkspaceConfig(cfg BotWorkspaceConfig) BotWorkspaceConfig {
 			ID:         id,
 			Enabled:    a.Enabled,
 			Permission: strings.TrimSpace(a.Permission),
+			Model:      strings.TrimSpace(a.Model),
+			Effort:     strings.ToLower(strings.TrimSpace(a.Effort)),
 		})
 	}
 	cfg.Agents = cleanAgents

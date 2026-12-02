@@ -72,6 +72,7 @@ type Bot struct {
 	chatEngine         string // "api"（默认） | "cli"（CLI 大脑模式）
 	chatCLI            string // "agy" | "claude"
 	chatCLIModel       string
+	chatCLIEffort      string
 	chatCLIFallbackAPI bool
 	cliBrain           *cliBrainManager
 	modelOwner         *Bot

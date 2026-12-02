@@ -44,9 +44,9 @@ struct V2ControlDrawerView: View {
             Picker("", selection: $tab) {
                 Text("审批 (\(gw.pendingApprovals.count))").tag(0)
                 Text("过验证 (\(gw.verifySessions.count))").tag(1)
-                Text("多 Agent (\(gw.cliTasks.count))").tag(2)
-                Text("记忆/方向").tag(3)
-                Text("Mesh (\(gw.meshPeers.count))").tag(4)
+                Text("Agent 日志 (\(gw.cliTasks.count))").tag(2)
+                Text("目标与记忆").tag(3)
+                Text("节点互联 (\(gw.meshPeers.count))").tag(4)
             }
             .pickerStyle(.segmented)
             .padding(.horizontal, 12)
@@ -367,14 +367,14 @@ struct V2ControlDrawerView: View {
                         }
                     }
                 } else {
-                    Text("选择左侧多 Agent 任务查看实时日志、Git Diff 或合并分支").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("选择左侧 Agent 任务查看实时日志、代码差异或合并分支").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    // MARK: 4. 记忆与方向（FOCUS.md + USER.md + MEMORY.md）
+    // MARK: 4. 目标与记忆
 
     private var memoryFocusPane: some View {
         let count = focusDraft.trimmingCharacters(in: .whitespacesAndNewlines).count
@@ -382,7 +382,7 @@ struct V2ControlDrawerView: View {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("FOCUS.md · 当前方向便利贴（Bot: \(botID)）", systemImage: "safari")
+                        Label("目标与规划清单", systemImage: "checklist")
                             .font(.system(size: 12, weight: .semibold))
                         Spacer()
                         Text("\(count) / 600 字")
@@ -390,12 +390,12 @@ struct V2ControlDrawerView: View {
                             .foregroundStyle(count > 600 ? Color.red : .secondary)
                     }
                     TextEditor(text: $focusDraft)
-                        .font(.system(size: 12, design: .monospaced))
-                        .frame(height: 100)
+                        .font(.system(size: 12))
+                        .frame(height: 110)
                         .padding(6)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                     HStack(spacing: 8) {
-                        Button("保存 FOCUS.md") {
+                        Button("保存目标与规划") {
                             Task { await saveMemoryFocus(clear: false) }
                         }
                         .buttonStyle(.borderedProminent)
@@ -411,13 +411,13 @@ struct V2ControlDrawerView: View {
 
                         Spacer()
 
-                        Button("重置大脑 / 刷新静态快照") {
+                        Button("重置大脑会话") {
                             Task {
                                 memoryBusy = true
                                 defer { memoryBusy = false }
                                 do {
                                     try await gw.resetBotBrain(server, botID: botID)
-                                    cliActionMsg = "已重置大脑会话并刷新记忆快照"
+                                    cliActionMsg = "已重置大脑会话"
                                 } catch {
                                     cliActionMsg = error.localizedDescription
                                 }
@@ -436,8 +436,8 @@ struct V2ControlDrawerView: View {
 
                 if let mv = memoryView {
                     HStack(alignment: .top, spacing: 10) {
-                        memoryCard(title: "USER.md（共享画像）", block: mv.user)
-                        memoryCard(title: "MEMORY.md（本 Bot 经验）", block: mv.memory)
+                        memoryCard(title: "关于你的记忆", block: mv.user)
+                        memoryCard(title: "本 Bot 的长期记忆", block: mv.memory)
                     }
                 }
             }
@@ -447,19 +447,13 @@ struct V2ControlDrawerView: View {
 
     private func memoryCard(title: String, block: BotMemoryBlockSection) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title).font(.system(size: 11.5, weight: .semibold))
-                Spacer()
-                Text("\(block.usage.used_chars)/\(block.usage.max_chars)")
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+            Text(title).font(.system(size: 11.5, weight: .semibold))
             let entries = block.entries ?? []
             if entries.isEmpty {
-                Text("暂无条目").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("暂无记录").font(.system(size: 11)).foregroundStyle(.secondary)
             } else {
                 ForEach(entries) { e in
-                    Text("[#\(e.id)] \(e.content)")
+                    Text("• \(e.content)")
                         .font(.system(size: 11))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -486,7 +480,7 @@ struct V2ControlDrawerView: View {
             let content = clear ? "" : focusDraft.trimmingCharacters(in: .whitespacesAndNewlines)
             let res = try await gw.saveBotFocus(server, botID: botID, content: content, action: clear ? "clear" : "set")
             focusDraft = res.content
-            cliActionMsg = res.note ?? "FOCUS.md 已更新"
+            cliActionMsg = res.note ?? "已保存目标与规划"
             await loadMemoryFocus()
         } catch {
             cliActionMsg = error.localizedDescription

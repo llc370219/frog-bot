@@ -79,7 +79,7 @@ func (f *FocusStore) Set(content string) (FocusResult, error) {
 	usage := f.usageOf(content)
 	if usage.UsedChars > f.MaxChars {
 		return FocusResult{Action: "set", Content: content, Usage: usage},
-			fmt.Errorf("%w: FOCUS.md 上限 %d 字，当前 %d 字。请只保留最核心的大方向与待验证假设，去掉执行细节", ErrCapacityExceeded, f.MaxChars, usage.UsedChars)
+			fmt.Errorf("%w: 目标与规划上限 %d 字，当前 %d 字，请适当精简后再保存", ErrCapacityExceeded, f.MaxChars, usage.UsedChars)
 	}
 	mu := lockPath(f.Path)
 	mu.Lock()
@@ -91,7 +91,7 @@ func (f *FocusStore) Set(content string) (FocusResult, error) {
 		return FocusResult{
 			Action: "clear",
 			Usage:  f.usageOf(""),
-			Note:   "已清空 FOCUS.md；下一轮动态上下文立即生效，不破坏 Prompt Cache。",
+			Note:   "已清空目标与规划，下一轮对话立即生效。",
 		}, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
@@ -104,7 +104,7 @@ func (f *FocusStore) Set(content string) (FocusResult, error) {
 		Action:  "set",
 		Content: content,
 		Usage:   usage,
-		Note:    "已更新 FOCUS.md；下一轮动态上下文立即生效，不破坏 Prompt Cache。",
+		Note:    "已保存目标与规划，下一轮对话立即生效。",
 	}, nil
 }
 

@@ -111,6 +111,8 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 			Mode          string `json:"mode"`
 			Role          string `json:"role"`
 			CLIPreference string `json:"cli_preference"`
+			Model         string `json:"model"`
+			Effort        string `json:"effort"`
 			TaskPrompt    string `json:"task_prompt"`
 			TimeoutSec    int    `json:"timeout_sec"`
 			Worktree      bool   `json:"worktree"`
@@ -130,6 +132,11 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
+		mode, model, effort, allowed, err := b.resolveCLIDispatchOptions(body.CLIPreference, body.Mode, body.Model, body.Effort)
+		if err != nil {
+			writeJSON(w, nil, err)
+			return
+		}
 		logsDir := filepath.Join(b.cfg.DataDir, "logs")
 		if b.v2 != nil {
 			logsDir = b.v2.Layout.LogsDir
@@ -147,9 +154,13 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 		}
 		st, err := hr.CLIPool.Dispatch(hr.ctx, clipool.CLITaskRequest{
 			BotID:          body.BotID,
-			Mode:           body.Mode,
+			Mode:           mode,
 			Role:           body.Role,
 			CLIPreference:  body.CLIPreference,
+			Model:          model,
+			Effort:         effort,
+			FallbackChain:  allowed,
+			AllowedCLIs:    allowed,
 			TaskPrompt:     prompt,
 			Workspace:      b.cfg.Workspace,
 			LogsDir:        logsDir,

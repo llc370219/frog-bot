@@ -75,6 +75,7 @@ type channelFile struct {
 	ChatEngine         string          `json:"chat_engine,omitempty"`
 	ChatCLI            string          `json:"chat_cli,omitempty"`
 	ChatCLIModel       string          `json:"chat_cli_model,omitempty"`
+	ChatCLIEffort      string          `json:"chat_cli_effort,omitempty"`
 	ChatCLIFallbackAPI bool            `json:"chat_cli_fallback_api,omitempty"`
 }
 
@@ -305,7 +306,7 @@ func (b *Bot) loadChannels() error {
 	}
 	b.hasRoutes = true
 	b.defaultChannel, b.chatModel, b.agentChannel, b.agentModelName = f.DefaultID, f.Model, f.AgentProviderID, f.AgentModel
-	b.chatEngine, b.chatCLI, b.chatCLIModel, b.chatCLIFallbackAPI = f.ChatEngine, f.ChatCLI, f.ChatCLIModel, f.ChatCLIFallbackAPI
+	b.chatEngine, b.chatCLI, b.chatCLIModel, b.chatCLIEffort, b.chatCLIFallbackAPI = f.ChatEngine, f.ChatCLI, f.ChatCLIModel, f.ChatCLIEffort, f.ChatCLIFallbackAPI
 	// Older versions shared one route; preserve that behavior on upgrade.
 	if b.agentChannel == "" && b.agentModelName == "" {
 		b.agentChannel, b.agentModelName = b.defaultChannel, b.chatModel
@@ -361,6 +362,10 @@ func (b *Bot) saveRoutes(d APISettings) (APISettings, error) {
 	}
 	chatCLI := strings.ToLower(strings.TrimSpace(d.ChatCLI))
 	chatCLIModel := strings.TrimSpace(d.ChatCLIModel)
+	chatCLIEffort := strings.ToLower(strings.TrimSpace(d.ChatCLIEffort))
+	if chatCLIEffort == "default" {
+		chatCLIEffort = ""
+	}
 	if engine == "cli" {
 		if chatCLI == "" {
 			chatCLI = "agy"
@@ -382,7 +387,7 @@ func (b *Bot) saveRoutes(d APISettings) (APISettings, error) {
 		return APISettings{}, errors.New("请为 Agent 选择已启用渠道中的可用模型")
 	}
 	b.modelMu.Lock()
-	brainChanged := b.chatEngine != engine || b.chatCLI != chatCLI || b.chatCLIModel != chatCLIModel
+	brainChanged := b.chatEngine != engine || b.chatCLI != chatCLI || b.chatCLIModel != chatCLIModel || b.chatCLIEffort != chatCLIEffort
 	err := b.writeRoutes(channelFile{
 		DefaultID:          chatID,
 		Model:              chat,
@@ -391,12 +396,13 @@ func (b *Bot) saveRoutes(d APISettings) (APISettings, error) {
 		ChatEngine:         engine,
 		ChatCLI:            chatCLI,
 		ChatCLIModel:       chatCLIModel,
+		ChatCLIEffort:      chatCLIEffort,
 		ChatCLIFallbackAPI: d.ChatCLIFallbackAPI,
 	})
 	if err == nil {
 		b.hasRoutes = true
 		b.defaultChannel, b.chatModel, b.agentChannel, b.agentModelName = chatID, chat, agentID, agent
-		b.chatEngine, b.chatCLI, b.chatCLIModel, b.chatCLIFallbackAPI = engine, chatCLI, chatCLIModel, d.ChatCLIFallbackAPI
+		b.chatEngine, b.chatCLI, b.chatCLIModel, b.chatCLIEffort, b.chatCLIFallbackAPI = engine, chatCLI, chatCLIModel, chatCLIEffort, d.ChatCLIFallbackAPI
 	}
 	b.modelMu.Unlock()
 	if err != nil {

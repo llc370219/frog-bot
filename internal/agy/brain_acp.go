@@ -30,6 +30,7 @@ type BrainACPOptions struct {
 	AgentID      string // e.g. "agy"
 	BrainDir     string // isolated directory without project source code
 	Model        string // optional model override
+	Effort       string // optional reasoning effort (low|medium|high|xhigh|max)
 	SystemPrompt string // optional system prompt appended via ACP _meta
 	MCPServers   []BrainMCPServer
 	AllowedMCP   string // MCP tool prefix/server name allowed to auto-approve (e.g. "frog_")
@@ -191,6 +192,15 @@ func OpenBrainACP(ctx context.Context, opts BrainACPOptions) (*BrainACPSession, 
 			"value":     model,
 		}, nil)
 		mCancel()
+	}
+	if effort := strings.ToLower(strings.TrimSpace(opts.Effort)); effort != "" && effort != "default" {
+		eCtx, eCancel := context.WithTimeout(ctx, 10*time.Second)
+		_ = client.call(eCtx, "session/set_config_option", map[string]any{
+			"sessionId": sess.sessionID,
+			"configId":  "effort",
+			"value":     effort,
+		}, nil)
+		eCancel()
 	}
 
 	return sess, nil

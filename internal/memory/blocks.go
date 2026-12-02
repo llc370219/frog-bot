@@ -323,7 +323,7 @@ func (m *HermesManager) FocusBrief() string {
 	if err != nil || strings.TrimSpace(content) == "" {
 		return ""
 	}
-	return "## 当前方向与假设（FOCUS.md — 仅作方向参考，非死命令，可随时随进展或用户决策调整）\n" + content
+	return "## 当前目标与规划（Bot 与用户均可随时调整）\n" + content
 }
 
 func (m *HermesManager) Close() error {

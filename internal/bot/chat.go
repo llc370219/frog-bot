@@ -186,7 +186,7 @@ func (b *Bot) runTurnGeneration(pending []Message, generation uint64) {
 			history = append(history, onefrog.Message{Role: role, Content: b.vault.Redact(text)})
 		}
 	}
-	// 动态实时状态（含 FOCUS.md 方向便利贴）放在历史末尾（紧邻本轮用户输入之前），保持 system 提示词和前序历史字节不变，最大化命中 API 前缀缓存。
+	// 动态实时状态（含当前目标与规划）放在历史末尾（紧邻本轮用户输入之前），保持 system 提示词和前序历史字节不变，最大化命中前缀缓存。
 	briefText := strings.TrimSpace(b.brief())
 	if briefText != "" {
 		history = append(history, onefrog.Message{Role: "user", Content: b.vault.Redact(briefText)})
@@ -286,7 +286,7 @@ func (b *Bot) runTurnGeneration(pending []Message, generation uint64) {
 	}
 
 	var err error
-	engine, cliID, cliModel, fallbackAPI := b.resolveChatEngine()
+	engine, cliID, cliModel, cliEffort, fallbackAPI := b.resolveChatEngine()
 	if engine == "cli" && b.cliBrain != nil {
 		// Build a compact recent history digest for fresh/rolled-over CLI Brain sessions.
 		var histSB strings.Builder
@@ -309,6 +309,7 @@ func (b *Bot) runTurnGeneration(pending []Message, generation uint64) {
 			ctx,
 			cliID,
 			cliModel,
+			cliEffort,
 			prompt,
 			histSB.String(),
 			b.vault.Redact(briefText),
@@ -483,6 +484,34 @@ func (b *Bot) brief() string {
 				}
 				fmt.Fprintf(&sb, "- %s「%s」下次 %s\n", p.ID, p.Title, p.NextRun.Format("01-02 15:04 MST"))
 			}
+		}
+	}
+	if wsCfg := b.WorkspaceConfig(); len(wsCfg.Agents) > 0 {
+		var enabledDesc []string
+		for _, a := range wsCfg.Agents {
+			if !a.Enabled {
+				continue
+			}
+			var meta []string
+			if a.Permission != "" {
+				meta = append(meta, "权限="+a.Permission)
+			}
+			if a.Model != "" && !strings.EqualFold(a.Model, "default") {
+				meta = append(meta, "模型="+a.Model)
+			}
+			if a.Effort != "" && !strings.EqualFold(a.Effort, "default") {
+				meta = append(meta, "思考力度="+a.Effort)
+			}
+			if len(meta) > 0 {
+				enabledDesc = append(enabledDesc, fmt.Sprintf("%s（%s）", a.ID, strings.Join(meta, "，")))
+			} else {
+				enabledDesc = append(enabledDesc, a.ID)
+			}
+		}
+		if len(enabledDesc) > 0 {
+			fmt.Fprintf(&sb, "当前允许调用的外部 Agent（仅限以下已启用项，调用 dispatch_cli_task 时必须从中选择）：%s\n", strings.Join(enabledDesc, "、"))
+		} else {
+			sb.WriteString("当前 Bot 未启用任何外部 Agent（请勿调用 dispatch_cli_task，如需委派外部编码任务请提示用户在侧边栏开启对应 Agent）。\n")
 		}
 	}
 	if b.v2 != nil && b.v2.Hermes != nil {

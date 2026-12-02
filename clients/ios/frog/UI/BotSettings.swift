@@ -56,8 +56,48 @@ struct BotSettingsView: View {
 
     private var server: ServerEntry? { model.server(ref.server) }
     private var session: BotSession? { model.session(ref) }
+    private var workspace: HostWorkspaceStore? { server.map { model.workspace(for: $0) } }
     private var profile: BotProfile? {
         server?.devices.first { $0.id == ref.device }?.bots.first { $0.id == ref.bot }
+    }
+
+    private var installedBrainCLIs: [AgyAgentCLI] {
+        let supported = Set(["agy", "claude"])
+        return (workspace?.agy.status?.agents ?? []).filter {
+            $0.installed && supported.contains($0.id.lowercased())
+        }
+    }
+
+    private func brainAgentMeta(_ id: String) -> AgyAgentCLI? {
+        workspace?.agy.status?.agents?.first { $0.id.lowercased() == id.lowercased() }
+    }
+
+    private func brainModelOptions(for cliID: String, current: String) -> [AgyModelOption] {
+        var list: [AgyModelOption] = [AgyModelOption(id: "", name: "默认模型")]
+        var seen = Set<String>([""])
+        for m in brainAgentMeta(cliID)?.models ?? [] {
+            let cid = m.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cid.isEmpty || cid.lowercased() == "default" { continue }
+            if seen.insert(cid).inserted {
+                list.append(AgyModelOption(id: cid, name: m.name.isEmpty ? cid : m.name))
+            }
+        }
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cur.isEmpty && cur.lowercased() != "default" && !seen.contains(cur) {
+            list.append(AgyModelOption(id: cur, name: cur))
+        }
+        return list
+    }
+
+    private func brainEffortOptions(for cliID: String, current: String) -> [String] {
+        let defaults = ["low", "medium", "high", "xhigh", "max"]
+        var list = brainAgentMeta(cliID)?.efforts ?? defaults
+        if list.isEmpty { list = defaults }
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cur.isEmpty && cur != "default" && !list.contains(cur) {
+            list.append(cur)
+        }
+        return [""] + list
     }
     private var editable: Bool { ref.device == "local" }
     private var dirty: Bool {
@@ -92,9 +132,6 @@ struct BotSettingsView: View {
                 modelSection
                 if session != nil {
                     Section {
-                        NavigationLink(value: Nav.agents(ref)) {
-                            LabeledContent("Agent", value: "Frog")
-                        }
                         NavigationLink(value: Nav.channels(ref)) { Text("API 渠道") }
                         NavigationLink(value: Nav.scheduler(ref)) { Text("自动调度器") }
                     }
@@ -152,26 +189,58 @@ struct BotSettingsView: View {
                 .pickerStyle(.segmented)
 
                 if s.isCLIBrain {
+                    let installedCLIs = installedBrainCLIs
+                    let currentCLI = s.brainCLIID
+                    let cliChoices: [(id: String, name: String)] = {
+                        var res: [(id: String, name: String)] = installedCLIs.map { (id: $0.id, name: "\($0.name) (\($0.id))") }
+                        if !res.contains(where: { $0.id.lowercased() == currentCLI }) {
+                            let fallbackName = CodingAgentMeta.displayName(currentCLI)
+                            res.append((id: currentCLI, name: installedCLIs.isEmpty ? "\(fallbackName) (\(currentCLI))" : "\(fallbackName)（未安装）"))
+                        }
+                        return res
+                    }()
+                    let currentModel: String = {
+                        let m = (s.chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        return m.lowercased() == "default" ? "" : m
+                    }()
+                    let modelChoices = brainModelOptions(for: currentCLI, current: currentModel)
+                    let effortChoices = brainEffortOptions(for: currentCLI, current: s.brainEffort)
+
                     Picker("大脑 CLI", selection: Binding(
-                        get: { s.brainCLIID },
-                        set: { settings?.chat_cli = $0 }
+                        get: { currentCLI },
+                        set: { nextCLI in
+                            settings?.chat_cli = nextCLI
+                            settings?.chat_cli_model = ""
+                            settings?.chat_cli_effort = ""
+                        }
                     )) {
-                        Text("Antigravity (agy)").tag("agy")
-                        Text("Claude Code (claude)").tag("claude")
+                        ForEach(cliChoices, id: \.id) { item in
+                            Text(item.name).tag(item.id)
+                        }
                     }
-                    TextField("CLI 模型（可选，留空用默认）", text: Binding(
-                        get: { s.chat_cli_model ?? "" },
+                    Picker("模型", selection: Binding(
+                        get: { currentModel },
                         set: { settings?.chat_cli_model = $0 }
-                    ))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    )) {
+                        ForEach(modelChoices) { opt in
+                            Text(opt.name).tag(opt.id)
+                        }
+                    }
+                    Picker("思考力度", selection: Binding(
+                        get: { s.brainEffort },
+                        set: { settings?.chat_cli_effort = $0 }
+                    )) {
+                        ForEach(effortChoices, id: \.self) { eff in
+                            Text(BotSettingsDrawer.effortDisplayLabel(eff)).tag(eff)
+                        }
+                    }
                     if !s.channels.filter(\.enabled).isEmpty {
                         Toggle("失败自动降级到 API", isOn: Binding(
                             get: { s.chat_cli_fallback_api ?? false },
                             set: { settings?.chat_cli_fallback_api = $0 }
                         ))
                     }
-                    Button("重置大脑会话并刷新记忆快照") {
+                    Button("重置大脑会话") {
                         Task {
                             do {
                                 try await session?.resetBrain()
@@ -198,14 +267,17 @@ struct BotSettingsView: View {
             Text("聊天大脑与模型")
         } footer: {
             Text(settings?.isCLIBrain == true
-                ? "CLI 大脑模式在独立 brain/ 目录运行，物理禁用本地写文件与跑命令，仅通过内置 frog-mcp 管记忆、更新 FOCUS.md 并指挥多 Agent 并行工作。"
-                : "聊天模型负责回话和派活，可以选快一点的；任务模型给后台 Agent 干活用。")
+                ? "CLI 大脑模式直接复用主机已登录的官方 CLI 进行对话、管理目标并派发外部 Agent，无需填写 API Key。"
+                : "聊天模型负责回话和派活，可以选快一点的；任务模型给后台任务干活用。")
         }
     }
 
     private func load() async {
         guard let session else { loading = false; return }
         loading = true
+        if let ws = workspace, ws.agy.status == nil, server?.isOnline == true {
+            await ws.agy.loadAll()
+        }
         if var s = try? await session.loadSettings() {
             if s.agent_provider_id == nil { s.agent_provider_id = s.chatChannelID }
             if s.agent_model == nil { s.agent_model = s.chatModel }
@@ -233,6 +305,7 @@ struct BotSettingsView: View {
                         chatEngine: s.isCLIBrain ? "cli" : "api",
                         chatCLI: s.isCLIBrain ? s.brainCLIID : "",
                         chatCLIModel: s.isCLIBrain ? (s.chat_cli_model ?? "") : "",
+                        chatCLIEffort: s.isCLIBrain ? s.brainEffort : "",
                         chatCLIFallbackAPI: s.isCLIBrain ? (s.chat_cli_fallback_api ?? false) : false
                     )
                     original = s
@@ -598,80 +671,6 @@ private struct ChannelEditor: View {
                 note = (error.localizedDescription, true)
             }
             testing = false
-        }
-    }
-}
-
-// MARK: - Agent
-
-struct AgentsView: View {
-    let session: BotSession
-
-    var body: some View {
-        List {
-            Section {
-                HStack(spacing: 12) {
-                    FrogAgentAvatar(size: 32)
-                    Text("Frog").foregroundStyle(Theme.fg)
-                    Spacer()
-                    Image(systemName: "checkmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Theme.accent)
-                }
-            } header: {
-                Text("执行器")
-            }
-            if session.isLocalDevice { PrivilegeSection(session: session) }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle("Agent 与权限")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// root 提权开关与状态
-struct PrivilegeSection: View {
-    let session: BotSession
-
-    @State private var st: PrivilegeStatus?
-    @State private var password = ""
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        Section("Root 提权") {
-            if let st {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(st.sandbox.available ? "沙箱已启用" : "沙箱不可用").foregroundStyle(Theme.fg)
-                    Text(st.summary).font(.footnote).foregroundStyle(st.available ? Theme.fg3 : Theme.danger)
-                }
-                if st.available, (st.status?.grant_left_sec ?? 0) > 0 {
-                    Button("结束免密窗口") { act("revoke") }.disabled(busy)
-                }
-                if st.available {
-                    Button("关闭提权", role: .destructive) { act("disable") }.disabled(busy)
-                }
-                if !st.available, st.status?.configured == true, st.status?.enabled == false {
-                    SecureField("管理员密码", text: $password).textContentType(.password)
-                    Button("开启提权") { act("enable") }.disabled(busy || password.isEmpty)
-                }
-            } else {
-                HStack { ProgressView(); Text("读取中…").foregroundStyle(Theme.fg3) }
-            }
-            if let error { Text(error).foregroundStyle(Theme.danger) }
-        }
-        .task { st = try? await session.loadPrivilege() }
-    }
-
-    private func act(_ action: String) {
-        busy = true
-        error = nil
-        Task {
-            do {
-                st = try await session.privilegeAction(action, password: action == "enable" ? password : nil)
-                password = ""
-            } catch { self.error = error.localizedDescription }
-            busy = false
         }
     }
 }

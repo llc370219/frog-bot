@@ -28,6 +28,7 @@ type AgentCLIView struct {
 	Version      string        `json:"version,omitempty"`
 	Modes        []ModeOption  `json:"modes,omitempty"`
 	Models       []ModelOption `json:"models,omitempty"`
+	Efforts      []string      `json:"efforts,omitempty"`
 	DefaultMode  string        `json:"default_mode,omitempty"`
 	DefaultModel string        `json:"default_model,omitempty"`
 }
@@ -43,6 +44,7 @@ type agentSpec struct {
 	DefaultModel string
 	Modes        []ModeOption
 	Models       []ModelOption
+	Efforts      []string
 }
 
 var agentCatalog = []agentSpec{
@@ -55,6 +57,7 @@ var agentCatalog = []agentSpec{
 		ACPArgs:     []string{"acp"},
 		DefaultMode: "auto",
 		Modes:       defaultModes,
+		Efforts:     []string{"low", "medium", "high", "xhigh", "max"},
 	},
 	{
 		ID:          "claude",
@@ -75,6 +78,7 @@ var agentCatalog = []agentSpec{
 			{ID: "opus", Name: "Claude Opus"},
 			{ID: "haiku", Name: "Claude Haiku"},
 		},
+		Efforts:      []string{"low", "medium", "high", "xhigh", "max"},
 		DefaultModel: "default",
 	},
 	{
@@ -95,6 +99,7 @@ var agentCatalog = []agentSpec{
 			{ID: "gpt-5.4", Name: "GPT-5.4"},
 			{ID: "o4-mini", Name: "o4-mini"},
 		},
+		Efforts:      []string{"low", "medium", "high"},
 		DefaultModel: "default",
 	},
 	{
@@ -107,6 +112,11 @@ var agentCatalog = []agentSpec{
 		Modes: []ModeOption{
 			{ID: "auto", Name: "Auto（自动执行）"},
 		},
+		Models: []ModelOption{
+			{ID: "default", Name: "默认模型"},
+		},
+		Efforts:      []string{"low", "medium", "high", "xhigh", "max"},
+		DefaultModel: "default",
 	},
 	{
 		ID:          "gemini",
@@ -117,6 +127,12 @@ var agentCatalog = []agentSpec{
 		ACPArgs:     []string{"--experimental-acp"},
 		DefaultMode: "auto",
 		Modes:       defaultModes,
+		Models: []ModelOption{
+			{ID: "default", Name: "默认模型"},
+			{ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro"},
+			{ID: "gemini-2.5-flash", Name: "Gemini 2.5 Flash"},
+		},
+		DefaultModel: "default",
 	},
 	{
 		ID:          "opencode",
@@ -137,6 +153,13 @@ var agentCatalog = []agentSpec{
 		ACPArgs:     []string{"acp"},
 		DefaultMode: "auto",
 		Modes:       defaultModes,
+		Models: []ModelOption{
+			{ID: "default", Name: "默认模型"},
+			{ID: "grok-4.6", Name: "Grok 4.6"},
+			{ID: "grok-4.5", Name: "Grok 4.5"},
+		},
+		Efforts:      []string{"low", "medium", "high"},
+		DefaultModel: "default",
 	},
 }
 
@@ -376,6 +399,7 @@ func DiscoverAgents() []AgentCLIView {
 			Path:         p,
 			Modes:        slices.Clone(spec.Modes),
 			Models:       slices.Clone(spec.Models),
+			Efforts:      slices.Clone(spec.Efforts),
 			DefaultMode:  spec.DefaultMode,
 			DefaultModel: spec.DefaultModel,
 		}

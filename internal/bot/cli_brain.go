@@ -32,6 +32,7 @@ type cliBrainDriver interface {
 type cliBrainConfig struct {
 	CLI          string
 	Model        string
+	Effort       string
 	BrainDir     string
 	SystemPrompt string
 	MCPURL       string
@@ -51,6 +52,7 @@ type cliBrainManager struct {
 	driver  cliBrainDriver
 	cli     string
 	model   string
+	effort  string
 	turns   int
 	primed  bool
 }
@@ -81,6 +83,7 @@ func defaultCLIBrainFactory(ctx context.Context, cfg cliBrainConfig) (cliBrainDr
 			AgentID:      "agy",
 			BrainDir:     cfg.BrainDir,
 			Model:        cfg.Model,
+			Effort:       cfg.Effort,
 			SystemPrompt: cfg.SystemPrompt,
 			MCPServers:   mcpServers,
 			AllowedMCP:   frogMCPToolPrefix,
@@ -89,6 +92,7 @@ func defaultCLIBrainFactory(ctx context.Context, cfg cliBrainConfig) (cliBrainDr
 		return agy.OpenBrainClaude(ctx, agy.BrainClaudeOptions{
 			BrainDir:     cfg.BrainDir,
 			Model:        cfg.Model,
+			Effort:       cfg.Effort,
 			SystemPrompt: cfg.SystemPrompt,
 			MCPServers:   mcpServers,
 		})
@@ -158,7 +162,7 @@ func (m *cliBrainManager) brainDir() string {
 // RunTurn runs one conversation turn through the persistent pure-brain CLI session.
 func (m *cliBrainManager) RunTurn(
 	ctx context.Context,
-	cliID, model, systemPrompt, historyDigest, brief, turnInput string,
+	cliID, model, effort, systemPrompt, historyDigest, brief, turnInput string,
 	onDelta func(kind, text string),
 	onTool func(name string, args json.RawMessage),
 ) error {
@@ -167,6 +171,10 @@ func (m *cliBrainManager) RunTurn(
 		cliID = "agy"
 	}
 	model = strings.TrimSpace(model)
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "default" {
+		effort = ""
+	}
 
 	mcpSrv, err := m.ensureMCP()
 	if err != nil {
@@ -183,7 +191,7 @@ func (m *cliBrainManager) RunTurn(
 	fullSysPrompt := strings.TrimSpace(systemPrompt) + "\n\n" + strings.TrimSpace(cliBrainRoleDirective)
 
 	m.mu.Lock()
-	needNew := m.driver == nil || !m.driver.Alive() || m.cli != cliID || m.model != model || m.turns >= cliBrainMaxTurns
+	needNew := m.driver == nil || !m.driver.Alive() || m.cli != cliID || m.model != model || m.effort != effort || m.turns >= cliBrainMaxTurns
 	oldDrv := m.driver
 	if needNew {
 		m.driver = nil
@@ -204,6 +212,7 @@ func (m *cliBrainManager) RunTurn(
 		drv, err := factory(ctx, cliBrainConfig{
 			CLI:          cliID,
 			Model:        model,
+			Effort:       effort,
 			BrainDir:     brainDir,
 			SystemPrompt: fullSysPrompt,
 			MCPURL:       mcpSrv.URL(),
@@ -216,6 +225,7 @@ func (m *cliBrainManager) RunTurn(
 		m.driver = drv
 		m.cli = cliID
 		m.model = model
+		m.effort = effort
 		m.turns = 0
 		m.primed = false
 		m.mu.Unlock()

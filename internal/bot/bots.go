@@ -686,6 +686,7 @@ func (bs *Bots) copySettings(fromID, toID string) (APISettings, error) {
 		ChatEngine:         src.chatEngine,
 		ChatCLI:            src.chatCLI,
 		ChatCLIModel:       src.chatCLIModel,
+		ChatCLIEffort:      src.chatCLIEffort,
 		ChatCLIFallbackAPI: src.chatCLIFallbackAPI,
 	}
 	src.modelMu.RUnlock()

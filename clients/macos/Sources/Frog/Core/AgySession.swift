@@ -41,6 +41,7 @@ struct AgyAgentCLI: Codable, Hashable, Identifiable {
     var version: String?
     var modes: [AgyModeOption]?
     var models: [AgyModelOption]?
+    var efforts: [String]?
     var default_mode: String?
     var default_model: String?
 }

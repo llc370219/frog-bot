@@ -19,6 +19,7 @@ import (
 type BrainClaudeOptions struct {
 	BrainDir     string
 	Model        string
+	Effort       string
 	SystemPrompt string
 	MCPServers   []BrainMCPServer
 }
@@ -104,6 +105,9 @@ func OpenBrainClaude(_ context.Context, opts BrainClaudeOptions) (*BrainClaudeSe
 	}
 	if r.model != "" && r.model != "default" {
 		args = append(args, "--model", r.model)
+	}
+	if effort := strings.ToLower(strings.TrimSpace(opts.Effort)); effort != "" && effort != "default" {
+		args = append(args, "--effort", effort)
 	}
 	if sp := strings.TrimSpace(opts.SystemPrompt); sp != "" {
 		args = append(args, "--system-prompt", sp)

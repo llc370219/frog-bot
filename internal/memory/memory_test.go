@@ -210,7 +210,7 @@ func TestFocusStoreAndCacheStability(t *testing.T) {
 		t.Fatal("FOCUS.md mutation should not mark static snapshot dirty")
 	}
 	brief := hm.FocusBrief()
-	if !strings.Contains(brief, "推进多 Agent 并行协同") || !strings.Contains(brief, "非死命令") {
+	if !strings.Contains(brief, "推进多 Agent 并行协同") || !strings.Contains(brief, "当前目标与规划") {
 		t.Fatalf("unexpected FocusBrief: %s", brief)
 	}
 

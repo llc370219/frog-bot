@@ -60,6 +60,8 @@ struct V2CLITask: Codable, Identifiable, Hashable {
     let botID: String
     let cli: String
     let mode: String
+    let model: String?
+    let effort: String?
     let role: String?
     let status: String
     let promptBrief: String?
@@ -73,7 +75,7 @@ struct V2CLITask: Codable, Identifiable, Hashable {
     let cleanedUp: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, cli, mode, role, status, branch, summary, merged
+        case id, cli, mode, model, effort, role, status, branch, summary, merged
         case botID = "bot_id"
         case promptBrief = "prompt_brief"
         case baseBranch = "base_branch"

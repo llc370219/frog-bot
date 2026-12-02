@@ -281,7 +281,44 @@ func (q *QuotaManager) MarkCooldown(cli string, resetAt time.Time, reason string
 // SelectCLI picks the best healthy CLI honoring preference -> fallback_chain,
 // skipping CLIs in COOLDOWN or below the ReserveThreshold circuit breaker.
 func (q *QuotaManager) SelectCLI(preferred string, customFallback []string) (string, error) {
-	chain := buildCandidateChain(preferred, customFallback, q.FallbackChain)
+	return q.SelectCLIAllowed(preferred, customFallback, nil)
+}
+
+// SelectCLIAllowed picks the best healthy CLI, strictly restricted to allowed when non-empty.
+func (q *QuotaManager) SelectCLIAllowed(preferred string, customFallback, allowed []string) (string, error) {
+	var chain []string
+	if len(allowed) > 0 {
+		allowSet := map[string]bool{}
+		var normAllowed []string
+		for _, c := range allowed {
+			c = normalizeCLIName(c)
+			if c != "" && !allowSet[c] {
+				allowSet[c] = true
+				normAllowed = append(normAllowed, c)
+			}
+		}
+		pref := normalizeCLIName(preferred)
+		if pref != "" && !allowSet[pref] {
+			return "", fmt.Errorf("Agent %s 未在当前 Bot 的可用列表中启用（当前已启用：%s）", pref, strings.Join(normAllowed, "、"))
+		}
+		seen := map[string]bool{}
+		add := func(c string) {
+			c = normalizeCLIName(c)
+			if c != "" && allowSet[c] && !seen[c] {
+				seen[c] = true
+				chain = append(chain, c)
+			}
+		}
+		add(pref)
+		for _, c := range customFallback {
+			add(c)
+		}
+		for _, c := range normAllowed {
+			add(c)
+		}
+	} else {
+		chain = buildCandidateChain(preferred, customFallback, q.FallbackChain)
+	}
 	if len(chain) == 0 {
 		return "", errors.New("未配置可用 Coding CLI")
 	}
@@ -307,6 +344,14 @@ func (q *QuotaManager) SelectCLI(preferred string, customFallback []string) (str
 		return degradedFallback, nil
 	}
 	return "", fmt.Errorf("所有候选 CLI (%s) 均处于限流冷却或不可用状态", strings.Join(chain, ", "))
+}
+
+func normalizeCLIName(c string) string {
+	c = strings.ToLower(strings.TrimSpace(c))
+	if c == "antigravity" {
+		return "agy"
+	}
+	return c
 }
 
 // AcquireSlot reserves a concurrency slot for cli obeying strict priority queuing

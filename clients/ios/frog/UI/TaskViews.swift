@@ -444,10 +444,20 @@ struct TaskDock: View {
     }
 }
 
-/// 任务托盘（底部弹出）：等你确认 / 运行中 / 排队 / 暂停 / 最近完成
+/// 任务托盘（底部弹出）：Agent 协同任务 / 等你确认 / 运行中 / 排队 / 暂停 / 最近完成
 struct TaskTray: View {
     let session: BotSession
     @Environment(\.dismiss) private var dismiss
+
+    @State private var cliTasks: [V2CLITask] = []
+    @State private var loadingCLI = false
+    @State private var activeDiff: V2CLIDiffReport?
+    @State private var statusNote: String?
+
+    private struct DiffSheetBox: Identifiable {
+        let report: V2CLIDiffReport
+        var id: String { report.task_id + ":" + report.branch }
+    }
 
     var body: some View {
         NavigationStack {
@@ -459,12 +469,30 @@ struct TaskTray: View {
                     .filter { $0.status.terminal && $0.ended != nil && now - ($0.ended ?? 0) < 60 * 60_000 }
                     .sorted { ($0.ended ?? 0) > ($1.ended ?? 0) }
                     .prefix(5)
-                let empty = running.isEmpty && session.queued.isEmpty && session.paused.isEmpty && done.isEmpty
+                let empty = running.isEmpty && session.queued.isEmpty && session.paused.isEmpty && done.isEmpty && cliTasks.isEmpty
                 List {
+                    if let statusNote, !statusNote.isEmpty {
+                        Section {
+                            Text(statusNote)
+                                .font(.footnote)
+                                .foregroundStyle(Theme.fg2)
+                        }
+                    }
                     if empty {
-                        Text("现在没有任务。在聊天里让 \(session.profile.name) 做件事，它会在后台开工。")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.fg3)
+                        if loadingCLI {
+                            HStack { ProgressView(); Text("正在加载后台任务…").foregroundStyle(Theme.fg3) }
+                        } else {
+                            Text("现在没有后台任务。在聊天里让 \(session.profile.name) 安排工作或调用外部 Agent，进度会显示在这里。")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.fg3)
+                        }
+                    }
+                    if !cliTasks.isEmpty {
+                        Section("Agent 协同任务") {
+                            ForEach(cliTasks) { t in
+                                cliTaskRow(t)
+                            }
+                        }
                     }
                     group("等你确认", running.filter { $0.awaiting > 0 }, now: now, pos: pos)
                     group("运行中", running.filter { $0.awaiting == 0 }, now: now, pos: pos)
@@ -474,11 +502,185 @@ struct TaskTray: View {
                 }
                 .listStyle(.insetGrouped)
             }
-            .navigationTitle("任务")
+            .navigationTitle("后台任务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { Task { await reloadCLITasks() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
             }
+            .task { await reloadCLITasks() }
+            .sheet(item: Binding(
+                get: { activeDiff.map { DiffSheetBox(report: $0) } },
+                set: { if $0 == nil { activeDiff = nil } }
+            )) { box in
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("\(box.report.base_branch) → \(box.report.branch)")
+                                .font(.footnote.monospaced().weight(.semibold))
+                            if let stat = box.report.stat, !stat.isEmpty {
+                                Text(stat).font(.caption.monospaced()).foregroundStyle(Theme.fg3)
+                            }
+                            Text((box.report.patch ?? "").isEmpty ? "无代码差异" : (box.report.patch ?? ""))
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                    }
+                    .navigationTitle("分支代码差异")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { activeDiff = nil }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func cliTaskRow(_ t: V2CLITask) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                AgentIcon(id: t.cli, size: 20)
+                Text(CodingAgentMeta.displayName(t.cli))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.fg)
+                if let role = t.role, !role.isEmpty {
+                    Text(role)
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Theme.accent.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Theme.accent)
+                }
+                if let m = t.model, !m.isEmpty {
+                    Text(m)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.fg3)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Text(cliStatusLabel(t.status))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(cliStatusColor(t.status))
+            }
+            if let brief = t.prompt_brief, !brief.isEmpty {
+                Text(brief)
+                    .font(.caption)
+                    .foregroundStyle(Theme.fg2)
+                    .lineLimit(2)
+            }
+            if let branch = t.branch, !branch.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.branch").font(.caption2)
+                    Text(branch).font(.caption.monospaced()).lineLimit(1)
+                    if t.merged == true {
+                        Text("已合并").font(.caption2.weight(.medium)).foregroundStyle(Theme.ok)
+                    }
+                }
+                .foregroundStyle(Theme.fg3)
+            }
+            if let summary = t.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(Theme.fg3)
+                    .lineLimit(3)
+            }
+            HStack(spacing: 8) {
+                if let branch = t.branch, !branch.isEmpty {
+                    Button("查看 Diff") {
+                        Task {
+                            do {
+                                activeDiff = try await session.loadCLIDiff(taskID: t.id)
+                            } catch {
+                                statusNote = error.localizedDescription
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if t.merged != true && t.status == "completed" {
+                        Button("合并分支") {
+                            Task {
+                                do {
+                                    let res = try await session.mergeCLITask(taskID: t.id, cleanup: true)
+                                    statusNote = res.summary
+                                    await reloadCLITasks()
+                                    Haptics.success()
+                                } catch {
+                                    statusNote = error.localizedDescription
+                                    Haptics.error()
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    if t.cleaned_up != true && t.status != "running" && t.status != "queued" {
+                        Button("清理") {
+                            Task {
+                                do {
+                                    try await session.cleanupCLIWorktree(taskID: t.id)
+                                    statusNote = "已清理任务分支与临时目录。"
+                                    await reloadCLITasks()
+                                } catch {
+                                    statusNote = error.localizedDescription
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                if t.status == "running" || t.status == "queued" {
+                    Button("叫停", role: .destructive) {
+                        Task {
+                            try? await session.cancelCLITask(taskID: t.id)
+                            await reloadCLITasks()
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func reloadCLITasks() async {
+        loadingCLI = true
+        defer { loadingCLI = false }
+        if let list = try? await session.loadCLITasks() {
+            cliTasks = list
+        }
+    }
+
+    private func cliStatusLabel(_ status: String) -> String {
+        switch status {
+        case "running": return "运行中"
+        case "queued": return "排队中"
+        case "completed": return "已完成"
+        case "failed": return "失败"
+        case "cancelled": return "已停止"
+        default: return status
+        }
+    }
+
+    private func cliStatusColor(_ status: String) -> Color {
+        switch status {
+        case "running": return Theme.accent
+        case "completed": return Theme.ok
+        case "failed": return Theme.danger
+        default: return Theme.fg3
         }
     }
 

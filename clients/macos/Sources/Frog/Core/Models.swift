@@ -29,6 +29,7 @@ struct BotInfo: Codable {
     var chat_engine: String?
     var chat_cli: String?
     var chat_cli_model: String?
+    var chat_cli_effort: String?
     var policy: String?
     var max_concurrent: Int?
     var stall_sec: Int?
@@ -271,6 +272,7 @@ struct APISettings: Codable, Hashable {
     var chat_engine: String?
     var chat_cli: String?
     var chat_cli_model: String?
+    var chat_cli_effort: String?
     var chat_cli_fallback_api: Bool?
     var env_override: Bool?
 
@@ -284,6 +286,10 @@ struct APISettings: Codable, Hashable {
         let v = (chat_cli ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return v.isEmpty ? "agy" : v
     }
+    var brainEffort: String {
+        let v = (chat_cli_effort ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return v == "default" ? "" : v
+    }
 
     func channel(_ id: String) -> APIChannel? { channels.first { $0.id == id } }
 
@@ -296,7 +302,9 @@ struct APISettings: Codable, Hashable {
         d.agent_model = agent_model ?? (channels.isEmpty ? "" : agentModelID)
         d.chat_engine = isCLIBrain ? "cli" : "api"
         d.chat_cli = isCLIBrain ? brainCLIID : ""
-        d.chat_cli_model = isCLIBrain ? (chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let rawModel = (chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        d.chat_cli_model = isCLIBrain && rawModel.lowercased() != "default" ? rawModel : ""
+        d.chat_cli_effort = isCLIBrain ? brainEffort : ""
         d.chat_cli_fallback_api = isCLIBrain ? (chat_cli_fallback_api ?? false) : false
         d.base_url = channel(d.default_provider_id ?? "")?.base_url ?? ""
         d.has_api_key = nil
@@ -486,6 +494,8 @@ struct BotAgentBinding: Codable, Hashable, Identifiable {
     var id: String
     var enabled: Bool
     var permission: String?
+    var model: String?
+    var effort: String?
 }
 
 struct BotProjectLink: Codable, Hashable, Identifiable {

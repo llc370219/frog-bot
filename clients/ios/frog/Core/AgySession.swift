@@ -78,6 +78,7 @@ struct AgyAgentCLI: Codable, Hashable, Identifiable {
     var version: String?
     var modes: [AgyModeOption]?
     var models: [AgyModelOption]?
+    var efforts: [String]?
     var default_mode: String?
     var default_model: String?
 
@@ -89,6 +90,7 @@ struct AgyAgentCLI: Codable, Hashable, Identifiable {
         version: String? = nil,
         modes: [AgyModeOption]? = nil,
         models: [AgyModelOption]? = nil,
+        efforts: [String]? = nil,
         default_mode: String? = nil,
         default_model: String? = nil
     ) {
@@ -99,6 +101,7 @@ struct AgyAgentCLI: Codable, Hashable, Identifiable {
         self.version = version
         self.modes = modes
         self.models = models
+        self.efforts = efforts
         self.default_mode = default_mode
         self.default_model = default_model
     }
@@ -112,6 +115,7 @@ struct AgyAgentCLI: Codable, Hashable, Identifiable {
         version = try? c.decodeIfPresent(String.self, forKey: .version)
         modes = try? c.decodeIfPresent([AgyModeOption].self, forKey: .modes)
         models = try? c.decodeIfPresent([AgyModelOption].self, forKey: .models)
+        efforts = try? c.decodeIfPresent([String].self, forKey: .efforts)
         default_mode = try? c.decodeIfPresent(String.self, forKey: .default_mode)
         default_model = try? c.decodeIfPresent(String.self, forKey: .default_model)
     }

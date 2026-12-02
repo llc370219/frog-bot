@@ -5,6 +5,7 @@ import SwiftUI
 
 @MainActor
 struct ChannelsPane: View {
+    @Environment(AppModel.self) private var model
     let session: BotSession
 
     @State private var draft: APISettings?
@@ -12,6 +13,49 @@ struct ChannelsPane: View {
     @State private var editing: String?
     @State private var busy = false
     @State private var message: (String, Bool)?
+
+    private var workspace: MacHostWorkspaceStore {
+        model.workspace(for: session.server)
+    }
+
+    private var installedBrainCLIs: [AgyAgentCLI] {
+        let supported = Set(["agy", "claude"])
+        return (workspace.agy.status?.agents ?? []).filter {
+            $0.installed && supported.contains($0.id.lowercased())
+        }
+    }
+
+    private func brainAgentMeta(_ id: String) -> AgyAgentCLI? {
+        workspace.agy.status?.agents?.first { $0.id.lowercased() == id.lowercased() }
+    }
+
+    private func brainModelOptions(for cliID: String, current: String) -> [AgyModelOption] {
+        var list: [AgyModelOption] = [AgyModelOption(id: "", name: "默认模型")]
+        var seen = Set<String>([""])
+        for m in brainAgentMeta(cliID)?.models ?? [] {
+            let cleanID = m.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleanID.isEmpty || cleanID.lowercased() == "default" { continue }
+            if seen.insert(cleanID).inserted {
+                list.append(AgyModelOption(id: cleanID, name: m.name.isEmpty ? cleanID : m.name))
+            }
+        }
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cur.isEmpty && cur.lowercased() != "default" && !seen.contains(cur) {
+            list.append(AgyModelOption(id: cur, name: cur))
+        }
+        return list
+    }
+
+    private func brainEffortOptions(for cliID: String, current: String) -> [String] {
+        let defaults = ["low", "medium", "high", "xhigh", "max"]
+        var list = brainAgentMeta(cliID)?.efforts ?? defaults
+        if list.isEmpty { list = defaults }
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cur.isEmpty && cur != "default" && !list.contains(cur) {
+            list.append(cur)
+        }
+        return [""] + list
+    }
 
     private var dirty: Bool { draft != nil && draft != saved }
 
@@ -96,27 +140,66 @@ struct ChannelsPane: View {
                 .frame(width: 220)
             }
             if s.isCLIBrain {
+                let installedCLIs = installedBrainCLIs
+                let currentCLI = s.brainCLIID
+                let cliChoices: [(id: String, name: String)] = {
+                    var res: [(id: String, name: String)] = installedCLIs.map { (id: $0.id, name: "\($0.name) (\($0.id))") }
+                    if !res.contains(where: { $0.id.lowercased() == currentCLI }) {
+                        let fallbackName = CodingAgentMeta.displayName(currentCLI)
+                        res.append((id: currentCLI, name: installedCLIs.isEmpty ? "\(fallbackName) (\(currentCLI))" : "\(fallbackName)（未安装）"))
+                    }
+                    return res
+                }()
+                let currentModel: String = {
+                    let m = (s.chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    return m.lowercased() == "default" ? "" : m
+                }()
+                let modelChoices = brainModelOptions(for: currentCLI, current: currentModel)
+                let effortChoices = brainEffortOptions(for: currentCLI, current: s.brainEffort)
+
                 RowDivider()
                 FormRow(title: "大脑 CLI") {
                     Picker("", selection: Binding(
-                        get: { s.brainCLIID },
-                        set: { draft?.chat_cli = $0; message = nil }
+                        get: { currentCLI },
+                        set: { nextCLI in
+                            draft?.chat_cli = nextCLI
+                            draft?.chat_cli_model = ""
+                            draft?.chat_cli_effort = ""
+                            message = nil
+                        }
                     )) {
-                        Text("Antigravity (agy)").tag("agy")
-                        Text("Claude Code (claude)").tag("claude")
+                        ForEach(cliChoices, id: \.id) { item in
+                            Text(item.name).tag(item.id)
+                        }
                     }
                     .labelsHidden()
                     .fixedSize()
                 }
                 RowDivider()
-                FormRow(title: "CLI 模型（可选）") {
-                    TextField("留空使用 CLI 默认模型", text: Binding(
-                        get: { s.chat_cli_model ?? "" },
+                FormRow(title: "模型") {
+                    Picker("", selection: Binding(
+                        get: { currentModel },
                         set: { draft?.chat_cli_model = $0; message = nil }
-                    ))
-                    .textFieldStyle(.plain)
-                    .frame(width: 220)
-                    .multilineTextAlignment(.trailing)
+                    )) {
+                        ForEach(modelChoices) { opt in
+                            Text(opt.name).tag(opt.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 240)
+                }
+                RowDivider()
+                FormRow(title: "思考力度") {
+                    Picker("", selection: Binding(
+                        get: { s.brainEffort },
+                        set: { draft?.chat_cli_effort = $0; message = nil }
+                    )) {
+                        ForEach(effortChoices, id: \.self) { eff in
+                            Text(BotControlAgentSection.effortDisplayLabel(eff)).tag(eff)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
                 RowDivider()
                 FormRow(title: "失败自动降级 API") {
@@ -131,7 +214,7 @@ struct ChannelsPane: View {
                 }
                 RowDivider()
                 FormRow(title: "大脑会话") {
-                    Button("重置会话并刷新记忆快照") { resetBrainSession() }
+                    Button("重置大脑会话") { resetBrainSession() }
                         .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
                         .disabled(busy)
                 }
@@ -145,8 +228,8 @@ struct ChannelsPane: View {
             }
         }
         Caption(text: s.isCLIBrain
-            ? "CLI 大脑模式在独立 brain/ 目录运行，物理禁用 CLI 本地写文件与跑命令，仅通过内置 frog-mcp 管记忆、更新 FOCUS.md 并派发多 Agent 并行工作。"
-            : "聊天模型负责回话和派活；任务模型给后台 Agent 用。接口由服务器访问，localhost 指的是「\(session.deviceName)」本身。")
+            ? "CLI 大脑模式直接复用本机已登录的官方 CLI 进行对话、管理目标与派发后台 Agent，无需填写 API Key。"
+            : "聊天模型负责回话和派活；任务模型给后台任务用。接口由服务器访问，localhost 指的是「\(session.deviceName)」本身。")
     }
 
     private var footer: some View {
@@ -198,6 +281,9 @@ struct ChannelsPane: View {
     }
 
     private func load() async {
+        if workspace.agy.status == nil && session.server.isOnline {
+            await workspace.agy.loadAll()
+        }
         do {
             var s = try await session.loadSettings()
             if s.agent_provider_id == nil { s.agent_provider_id = s.chatChannelID }
@@ -542,165 +628,6 @@ private struct ChannelEditor: View {
                 note = (error.localizedDescription, true)
             }
             testing = false
-        }
-    }
-}
-
-// MARK: - Agent
-
-@MainActor
-struct AgentsPane: View {
-    @Environment(AppModel.self) private var model
-    let session: BotSession
-
-    @State private var wsConfig: BotWorkspaceConfig = .default
-    @State private var error: String?
-
-    private var workspace: MacHostWorkspaceStore {
-        model.workspace(for: session.server)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            PaneTitle(title: "Agent 与权限", desc: "管理「\(session.profile.name)」的内置任务 Agent 与可控制的 Coding CLI Agent，修改后实时同步。")
-            FormGroup {
-                HStack(spacing: 12) {
-                    FrogAgentAvatar(size: 30)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Frog（内置 Agent）")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("使用「API 渠道」中选择的任务模型执行读写与命令任务")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.fg3)
-                    }
-                    Spacer()
-                    OutlinePill(text: "内置", systemImage: "checkmark", tint: Theme.accent)
-                }
-                .padding(12)
-            }
-            .padding(.top, 18)
-
-            BotControlAgentSection(
-                server: session.server,
-                workspace: workspace,
-                wsConfig: $wsConfig,
-                onSave: saveConfig
-            )
-            .padding(.top, 18)
-
-            if let error {
-                Caption(text: error, tone: Theme.danger)
-            }
-
-            if session.isLocalDevice { PrivilegeSection(session: session).padding(.top, 18) }
-        }
-        .onAppear {
-            if session.isLocalDevice, let cached = workspace.workspaceConfigs[session.ref.bot] {
-                wsConfig = cached
-            } else {
-                wsConfig = session.workspaceConfig
-            }
-        }
-        .task(id: session.ref) {
-            if workspace.agy.status == nil && session.server.isOnline {
-                await workspace.agy.loadAll()
-            }
-            await session.loadWorkspaceConfig()
-            if session.isLocalDevice {
-                await workspace.refreshWorkspaceConfigs()
-                wsConfig = workspace.workspaceConfigs[session.ref.bot] ?? session.workspaceConfig
-                session.workspaceConfig = wsConfig
-            } else {
-                wsConfig = session.workspaceConfig
-            }
-        }
-    }
-
-    private func saveConfig(_ updated: BotWorkspaceConfig) {
-        let prev = wsConfig
-        wsConfig = updated
-        error = nil
-        Task {
-            do {
-                let saved: BotWorkspaceConfig
-                if session.isLocalDevice {
-                    saved = try await workspace.saveWorkspaceConfig(botID: session.ref.bot, config: updated)
-                    session.workspaceConfig = saved
-                } else {
-                    saved = try await session.saveWorkspaceConfig(updated)
-                }
-                wsConfig = saved
-            } catch {
-                wsConfig = prev
-                self.error = error.localizedDescription
-            }
-        }
-    }
-}
-
-/// 提权到 root：Agent 需要 root 时弹卡片，输入登录密码授权。这里看状态、开关提权、结束免密窗口。
-@MainActor
-private struct PrivilegeSection: View {
-    let session: BotSession
-
-    @State private var st: PrivilegeStatus?
-    @State private var password = ""
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "key.fill").foregroundStyle(Theme.danger)
-                Text("提权到 root").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.fg3)
-                Spacer()
-                if busy { ProgressView().controlSize(.small) }
-            }
-            if let st {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(st.sandbox.available ? "Agent 沙箱已启用" : "Agent 沙箱不可用").font(.system(size: 13, weight: .semibold))
-                        Text(st.summary).font(.system(size: 11.5))
-                            .foregroundStyle(st.available ? Theme.fg3 : Theme.danger)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer()
-                    if st.available, (st.status?.grant_left_sec ?? 0) > 0 {
-                        Button("结束免密窗口") { act("revoke") }.buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
-                    }
-                    if st.available {
-                        Button("关闭提权") { act("disable") }.buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
-                    }
-                }
-                if !st.available, st.status?.configured == true, st.status?.enabled == false {
-                    HStack(spacing: 8) {
-                        SecureField("登录密码", text: $password).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-                            .onSubmit { act("enable") }
-                        Button("开启提权") { act("enable") }.buttonStyle(PillButtonStyle(kind: .primary, compact: true))
-                            .disabled(password.isEmpty)
-                    }
-                }
-            } else {
-                ProgressView().controlSize(.small)
-            }
-            if let error { Caption(text: error, tone: Theme.danger) }
-            Caption(text: "Agent 需要 root 时（例如装系统软件）会弹出卡片，你输入登录密码后由「\(session.deviceName)」上的提权助手执行，并记入审计日志。")
-        }
-        .disabled(busy)
-        .padding(12)
-        .card(fill: Theme.groupFill, border: Theme.line)
-        .task { st = try? await session.loadPrivilege() }
-    }
-
-    private func act(_ action: String) {
-        busy = true
-        error = nil
-        Task {
-            do {
-                st = try await session.privilegeAction(action, password: action == "enable" ? password : nil)
-                password = ""
-            } catch { self.error = error.localizedDescription }
-            busy = false
         }
     }
 }

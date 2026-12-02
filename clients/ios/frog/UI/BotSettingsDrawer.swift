@@ -25,38 +25,60 @@ struct BotSettingsDrawer: View {
     @State private var botMemory: BotMemoryView?
     @State private var focusDraft = ""
     @State private var showingFocusSheet = false
-    @State private var showingParallelAgentsSheet = false
+    @State private var showSavedMemories = false
     @State private var savingFocus = false
     @State private var switchingModel = false
     @State private var drawerError: String?
 
-    /// 有什么显示什么：只展示宿主机实际已安装的 CLI Agent；
-    /// 若某个 Agent 先前已开启绑定但后来卸载，仍保留以便关闭。
+    /// 仅展示宿主机实际已安装的 CLI Agent
     private var availableAgents: [AgyAgentCLI] {
         let live = workspace.agy.status?.agents ?? []
-        let enabledIDs = Set(wsConfig.agents.filter(\.enabled).map(\.id))
         var result: [AgyAgentCLI] = []
         var seen = Set<String>()
-        for agent in live where agent.installed || enabledIDs.contains(agent.id) {
-            if seen.insert(agent.id).inserted {
+        for agent in live where agent.installed {
+            let key = agent.id.lowercased()
+            if seen.insert(key).inserted {
                 result.append(agent)
             }
         }
-        // 兼容历史绑定但 status 暂未返回的场景
-        for binding in wsConfig.agents where binding.enabled && !seen.contains(binding.id) {
-            seen.insert(binding.id)
-            result.append(AgyAgentCLI(
-                id: binding.id,
-                name: CodingAgentMeta.displayName(binding.id),
-                installed: false,
-                modes: nil,
-                default_mode: binding.permission ?? "auto"
-            ))
+        return result
+    }
+
+    private var installedBrainCLIs: [AgyAgentCLI] {
+        let supported = Set(["agy", "claude"])
+        return availableAgents.filter { supported.contains($0.id.lowercased()) }
+    }
+
+    private func brainAgentMeta(_ id: String) -> AgyAgentCLI? {
+        workspace.agy.status?.agents?.first { $0.id.lowercased() == id.lowercased() }
+    }
+
+    private func modelOptions(for agent: AgyAgentCLI?, current: String) -> [AgyModelOption] {
+        var list: [AgyModelOption] = [AgyModelOption(id: "", name: "默认模型")]
+        var seen = Set<String>([""])
+        for m in agent?.models ?? [] {
+            let cid = m.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cid.isEmpty || cid.lowercased() == "default" { continue }
+            if seen.insert(cid).inserted {
+                list.append(AgyModelOption(id: cid, name: m.name.isEmpty ? cid : m.name))
+            }
         }
-        return result.sorted { a, b in
-            if a.installed != b.installed { return a.installed }
-            return false
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cur.isEmpty && cur.lowercased() != "default" && !seen.contains(cur) {
+            list.append(AgyModelOption(id: cur, name: cur))
         }
+        return list
+    }
+
+    private func effortOptions(for agent: AgyAgentCLI?, current: String, fallback: [String] = []) -> [String] {
+        var list = agent?.efforts ?? fallback
+        if list.isEmpty { list = fallback }
+        guard !list.isEmpty else { return [] }
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cur.isEmpty && cur != "default" && !list.contains(cur) {
+            list.append(cur)
+        }
+        return [""] + list
     }
 
     private struct PeerBotOption: Identifiable {
@@ -185,9 +207,6 @@ struct BotSettingsDrawer: View {
         }
         .sheet(isPresented: $showingFocusSheet) {
             focusMemorySheet
-        }
-        .sheet(isPresented: $showingParallelAgentsSheet) {
-            IOSParallelAgentsSheet(session: session)
         }
     }
 
@@ -419,6 +438,25 @@ struct BotSettingsDrawer: View {
         let choices = modelChoices
         let isCLIBrain = apiSettings?.isCLIBrain ?? (session.info?.chat_engine == "cli")
         let brainCLI = apiSettings?.brainCLIID ?? (session.info?.chat_cli ?? "agy")
+        let brainModel: String = {
+            let raw = (apiSettings?.chat_cli_model ?? session.info?.chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return raw.lowercased() == "default" ? "" : raw
+        }()
+        let brainEffort: String = {
+            let raw = (apiSettings?.chat_cli_effort ?? session.info?.chat_cli_effort ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return raw == "default" ? "" : raw
+        }()
+        let brainChoices: [(id: String, name: String)] = {
+            var res: [(id: String, name: String)] = installedBrainCLIs.map { (id: $0.id, name: "\($0.name) (\($0.id))") }
+            if !res.contains(where: { $0.id.lowercased() == brainCLI }) {
+                let fallback = CodingAgentMeta.displayName(brainCLI)
+                res.append((id: brainCLI, name: installedBrainCLIs.isEmpty ? "\(fallback) (\(brainCLI))" : "\(fallback)（未安装）"))
+            }
+            return res
+        }()
+        let brainMeta = brainAgentMeta(brainCLI)
+        let brainModels = modelOptions(for: brainMeta, current: brainModel)
+        let brainEfforts = effortOptions(for: brainMeta, current: brainEffort, fallback: ["low", "medium", "high", "xhigh", "max"])
         let currentChannel = apiSettings?.chatChannelID ?? ""
         let currentModel = session.info?.chat_model ?? apiSettings?.chatModel ?? ""
 
@@ -434,7 +472,10 @@ struct BotSettingsDrawer: View {
                     get: { isCLIBrain ? "cli" : "api" },
                     set: { mode in
                         if mode == "cli" {
-                            pickCLIBrain(cli: brainCLI)
+                            let targetCLI = installedBrainCLIs.contains(where: { $0.id.lowercased() == brainCLI })
+                                ? brainCLI
+                                : (installedBrainCLIs.first?.id ?? brainCLI)
+                            pickCLIBrain(cli: targetCLI)
                         } else if let first = choices.first {
                             pickModel(channelID: first.channelID, model: first.model)
                         } else {
@@ -452,14 +493,14 @@ struct BotSettingsDrawer: View {
                 Divider().overlay(Theme.line).padding(.leading, 12)
 
                 if isCLIBrain {
-                    ForEach([("agy", "Antigravity (agy)"), ("claude", "Claude Code (claude)")], id: \.0) { cliID, label in
-                        let active = brainCLI == cliID
+                    ForEach(brainChoices, id: \.id) { item in
+                        let active = brainCLI == item.id
                         Button {
-                            pickCLIBrain(cli: cliID)
+                            pickCLIBrain(cli: item.id, model: "", effort: "")
                         } label: {
                             HStack(spacing: 10) {
-                                AgentIcon(id: cliID, size: 22)
-                                Text(label)
+                                AgentIcon(id: item.id, size: 22)
+                                Text(item.name)
                                     .font(.system(size: 14.5, weight: active ? .semibold : .regular))
                                     .foregroundStyle(active ? Theme.fg : Theme.fg2)
                                     .lineLimit(1)
@@ -479,6 +520,71 @@ struct BotSettingsDrawer: View {
                         Divider().overlay(Theme.line).padding(.leading, 12)
                     }
 
+                    // CLI 大脑模型 & 思考力度选择
+                    HStack(spacing: 8) {
+                        Menu {
+                            ForEach(brainModels) { opt in
+                                Button {
+                                    pickCLIBrain(cli: brainCLI, model: opt.id, effort: brainEffort)
+                                } label: {
+                                    if brainModel == opt.id {
+                                        Label(opt.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(opt.name)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(brainModels.first(where: { $0.id == brainModel })?.name ?? (brainModel.isEmpty ? "默认模型" : brainModel))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(Theme.fg2)
+                                    .lineLimit(1)
+                                Spacer(minLength: 2)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Theme.fg4)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(Theme.homeCanvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                        }
+
+                        Menu {
+                            ForEach(brainEfforts, id: \.self) { eff in
+                                Button {
+                                    pickCLIBrain(cli: brainCLI, model: brainModel, effort: eff)
+                                } label: {
+                                    if brainEffort == eff {
+                                        Label(Self.effortDisplayLabel(eff), systemImage: "checkmark")
+                                    } else {
+                                        Text(Self.effortDisplayLabel(eff))
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(Self.shortEffortLabel(brainEffort))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(Theme.fg2)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Theme.fg4)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(Theme.homeCanvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                        }
+                        .fixedSize()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8.5)
+
+                    Divider().overlay(Theme.line).padding(.leading, 12)
+
                     Button {
                         resetBrainNow()
                     } label: {
@@ -486,7 +592,7 @@ struct BotSettingsDrawer: View {
                             Image(systemName: "arrow.counterclockwise")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(Theme.fg3)
-                            Text("重置大脑会话并刷新记忆快照")
+                            Text("重置大脑会话")
                                 .font(.system(size: 13.5, weight: .medium))
                                 .foregroundStyle(Theme.fg2)
                             Spacer()
@@ -572,7 +678,7 @@ struct BotSettingsDrawer: View {
         }
     }
 
-    private func pickCLIBrain(cli: String) {
+    private func pickCLIBrain(cli: String, model: String? = nil, effort: String? = nil) {
         Haptics.tap()
         switchingModel = true
         drawerError = nil
@@ -580,7 +686,8 @@ struct BotSettingsDrawer: View {
             do {
                 let saved = try await session.setCLIBrain(
                     cli: cli,
-                    model: apiSettings?.chat_cli_model ?? "",
+                    model: model ?? (apiSettings?.chat_cli_model ?? ""),
+                    effort: effort ?? (apiSettings?.chat_cli_effort ?? ""),
                     fallbackAPI: apiSettings?.chat_cli_fallback_api ?? false
                 )
                 apiSettings = saved
@@ -633,14 +740,14 @@ struct BotSettingsDrawer: View {
         }
     }
 
-    // MARK: - 2.5 方向便利贴 FOCUS.md & 记忆快照
+    // MARK: - 2.5 目标与规划清单
 
     private var focusSection: some View {
         let preview = (botMemory?.focus?.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let used = botMemory?.focus?.usage?.used_chars ?? preview.count
 
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("方向与记忆 (FOCUS)") {
+            sectionTitle("目标与规划") {
                 Text("\(used)/600")
                     .font(.system(size: 11.5).monospacedDigit())
                     .foregroundStyle(Theme.fg4)
@@ -652,17 +759,17 @@ struct BotSettingsDrawer: View {
                 showingFocusSheet = true
             } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "safari")
+                    Image(systemName: "checklist")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.fg2)
                         .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(preview.isEmpty ? "尚未填写 FOCUS.md 方向便利贴" : preview)
+                        Text(preview.isEmpty ? "暂无目标与规划" : preview)
                             .font(.system(size: 13.5))
                             .foregroundStyle(preview.isEmpty ? Theme.fg3 : Theme.fg)
                             .lineLimit(3)
                             .multilineTextAlignment(.leading)
-                        Text("只记大方向与可变假设，不破坏 Prompt Cache，点击编辑或查看记忆")
+                        Text("Bot 会自动整理目标与规划清单，你随时可以编辑")
                             .font(.system(size: 11.5))
                             .foregroundStyle(Theme.fg4)
                             .lineLimit(1)
@@ -684,57 +791,72 @@ struct BotSettingsDrawer: View {
     }
 
     private var focusMemorySheet: some View {
-        let count = focusDraft.trimmingCharacters(in: .whitespacesAndNewlines).count
+        let trimmed = focusDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let count = trimmed.count
+        let userItems = botMemory?.user.entries ?? []
+        let memItems = botMemory?.memory.entries ?? []
+        let totalMemories = userItems.count + memItems.count
+
         return NavigationStack {
             Form {
                 Section {
-                    TextEditor(text: $focusDraft)
-                        .font(.system(size: 14, design: .monospaced))
-                        .frame(minHeight: 130)
+                    ZStack(alignment: .topLeading) {
+                        if focusDraft.isEmpty {
+                            Text("记录本 Bot 当前的长期目标与规划清单。\n\n例如：\n目标：本周完成版本上线\n规划：\n1. 完成登录模块联调\n2. 补充单元测试并发布")
+                                .font(.system(size: 14.5))
+                                .foregroundStyle(Theme.fg4)
+                                .padding(.top, 8)
+                                .padding(.leading, 5)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $focusDraft)
+                            .font(.system(size: 15))
+                            .frame(minHeight: 180)
+                    }
                 } header: {
                     HStack {
-                        Text("FOCUS.md · 方向便利贴")
+                        Text("目标与规划清单")
                         Spacer()
                         Text("\(count) / 600 字")
                             .foregroundStyle(count > 600 ? Theme.danger : Theme.fg3)
                     }
                 } footer: {
-                    Text("只放当前主线与待验证假设，不写细任务；方向随时可变，下一轮对话立即生效。")
+                    Text("Bot 会根据对话进展维护这份目标与规划，你也可以随时直接补充或修改。")
                 }
 
-                if !focusDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !trimmed.isEmpty {
                     Section {
-                        Button("清空 FOCUS.md", role: .destructive) {
+                        Button("清空目标与规划", role: .destructive) {
                             saveFocusFromSheet(clear: true)
                         }
                         .disabled(savingFocus)
                     }
                 }
 
-                if let mv = botMemory {
-                    Section("USER.md 共享画像（\(mv.user.usage.used_chars)/\(mv.user.usage.max_chars)）") {
-                        let items = mv.user.entries ?? []
-                        if items.isEmpty {
-                            Text("暂无条目").foregroundStyle(Theme.fg3)
-                        } else {
-                            ForEach(items) { e in
-                                Text("[#\(e.id)] \(e.content)").font(.footnote)
+                if totalMemories > 0 {
+                    Section {
+                        DisclosureGroup("Bot 已记住的内容（\(totalMemories) 条）", isExpanded: $showSavedMemories) {
+                            if !userItems.isEmpty {
+                                Text("关于你的偏好")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.fg3)
+                                ForEach(userItems) { e in
+                                    Text("• \(e.content)").font(.footnote)
+                                }
                             }
-                        }
-                    }
-                    Section("MEMORY.md 核心经验（\(mv.memory.usage.used_chars)/\(mv.memory.usage.max_chars)）") {
-                        let items = mv.memory.entries ?? []
-                        if items.isEmpty {
-                            Text("暂无条目").foregroundStyle(Theme.fg3)
-                        } else {
-                            ForEach(items) { e in
-                                Text("[#\(e.id)] \(e.content)").font(.footnote)
+                            if !memItems.isEmpty {
+                                Text("本 Bot 记住的经验")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.fg3)
+                                ForEach(memItems) { e in
+                                    Text("• \(e.content)").font(.footnote)
+                                }
                             }
                         }
                     }
                 }
             }
-            .navigationTitle("方向与记忆")
+            .navigationTitle("目标与规划")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -789,15 +911,15 @@ struct BotSettingsDrawer: View {
         }
     }
 
-    // MARK: - 3. 控制 Agent（纤细单行 + 官方 Logo + 每个 Agent 独立执行权限）
+    // MARK: - 3. 可用 Agent（仅展示本机已安装 + 独立权限/模型/思考力度）
 
     private var controlAgentSection: some View {
         let all = availableAgents
-        let visible = showingAllAgents ? all : Array(all.prefix(5))
+        let visible = showingAllAgents ? all : Array(all.prefix(6))
 
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("控制 Agent") {
-                if all.count > 5 {
+            sectionTitle("可用 Agent") {
+                if all.count > 6 {
                     Button {
                         Haptics.tap()
                         withAnimation(.snappy(duration: 0.2)) { showingAllAgents.toggle() }
@@ -807,6 +929,10 @@ struct BotSettingsDrawer: View {
                             .foregroundStyle(Theme.fg3)
                     }
                     .buttonStyle(.plain)
+                } else if !all.isEmpty {
+                    Text("开启后 Bot 可按需调用")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.fg4)
                 }
             }
 
@@ -815,7 +941,7 @@ struct BotSettingsDrawer: View {
                     Image(systemName: "terminal")
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.fg4)
-                    Text(workspace.agy.loading ? "正在检测主机已安装的 CLI…" : "主机暂未检测到已安装的 Coding CLI")
+                    Text(workspace.agy.loading ? "正在检测主机已安装的 CLI…" : "主机暂未检测到已安装的 Agent CLI")
                         .font(.system(size: 13))
                         .foregroundStyle(Theme.fg3)
                     Spacer()
@@ -828,46 +954,101 @@ struct BotSettingsDrawer: View {
                 VStack(spacing: 0) {
                     ForEach(visible) { agent in
                         let binding = bindingForAgent(agent)
-                        let isPrimary = (wsConfig.primary_agent == agent.id)
-                        HStack(spacing: 10) {
-                            Button {
-                                Haptics.tap()
-                                setPrimaryAgent(agent)
-                            } label: {
-                                HStack(spacing: 9) {
-                                    AgentIcon(id: agent.id, size: 24)
-                                        .opacity(agent.installed ? 1 : 0.45)
 
-                                    Text(agent.name)
-                                        .font(.system(size: 14, weight: isPrimary ? .semibold : .regular))
-                                        .foregroundStyle(binding.enabled ? Theme.fg : Theme.fg3)
-                                        .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 10) {
+                                AgentIcon(id: agent.id, size: 24)
 
-                                    if isPrimary {
-                                        Text("主控")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(Theme.onAccent)
-                                            .padding(.horizontal, 5.5)
-                                            .padding(.vertical, 1.5)
-                                            .background(Theme.accent, in: Capsule())
-                                    }
+                                Text(agent.name)
+                                    .font(.system(size: 14, weight: binding.enabled ? .semibold : .regular))
+                                    .foregroundStyle(binding.enabled ? Theme.fg : Theme.fg3)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 4)
+
+                                if binding.enabled {
+                                    agentPermissionControl(agent: agent, current: binding.permission ?? agent.default_mode ?? "auto")
                                 }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
 
-                            Spacer(minLength: 4)
+                                MonochromeSwitch(
+                                    isOn: Binding(
+                                        get: { binding.enabled },
+                                        set: { enabled in setAgentEnabled(agent, enabled: enabled) }
+                                    )
+                                )
+                            }
 
                             if binding.enabled {
-                                agentPermissionControl(agent: agent, current: binding.permission ?? agent.default_mode ?? "auto")
-                            }
+                                let curModel = (binding.model ?? "").lowercased() == "default" ? "" : (binding.model ?? "")
+                                let curEffort = (binding.effort ?? "").lowercased() == "default" ? "" : (binding.effort ?? "").lowercased()
+                                let mOpts = modelOptions(for: agent, current: curModel)
+                                let eOpts = effortOptions(for: agent, current: curEffort)
 
-                            MonochromeSwitch(
-                                isOn: Binding(
-                                    get: { binding.enabled },
-                                    set: { enabled in setAgentEnabled(agent, enabled: enabled) }
-                                )
-                            )
+                                HStack(spacing: 7) {
+                                    Menu {
+                                        ForEach(mOpts) { opt in
+                                            Button {
+                                                Haptics.tap()
+                                                setAgentModel(agent, model: opt.id)
+                                            } label: {
+                                                if curModel == opt.id {
+                                                    Label(opt.name, systemImage: "checkmark")
+                                                } else {
+                                                    Text(opt.name)
+                                                }
+                                            }
+                                        }
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Text(mOpts.first(where: { $0.id == curModel })?.name ?? (curModel.isEmpty ? "默认模型" : curModel))
+                                                .font(.system(size: 11.5, weight: .medium))
+                                                .foregroundStyle(Theme.fg2)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 2)
+                                            Image(systemName: "chevron.down")
+                                                .font(.system(size: 8, weight: .bold))
+                                                .foregroundStyle(Theme.fg4)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(Theme.homeCanvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                                    }
+
+                                    if !eOpts.isEmpty {
+                                        Menu {
+                                            ForEach(eOpts, id: \.self) { eff in
+                                                Button {
+                                                    Haptics.tap()
+                                                    setAgentEffort(agent, effort: eff)
+                                                } label: {
+                                                    if curEffort == eff {
+                                                        Label(Self.effortDisplayLabel(eff), systemImage: "checkmark")
+                                                    } else {
+                                                        Text(Self.effortDisplayLabel(eff))
+                                                    }
+                                                }
+                                            }
+                                        } label: {
+                                            HStack(spacing: 3) {
+                                                Text(Self.shortEffortLabel(curEffort))
+                                                    .font(.system(size: 11.5, weight: .medium))
+                                                    .foregroundStyle(Theme.fg2)
+                                                    .lineLimit(1)
+                                                Image(systemName: "chevron.down")
+                                                    .font(.system(size: 8, weight: .bold))
+                                                    .foregroundStyle(Theme.fg4)
+                                            }
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 5)
+                                            .background(Theme.homeCanvas.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                                        }
+                                        .fixedSize()
+                                    }
+                                }
+                                .padding(.leading, 34)
+                            }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8.5)
@@ -884,42 +1065,52 @@ struct BotSettingsDrawer: View {
     }
 
     private func bindingForAgent(_ agent: AgyAgentCLI) -> BotAgentBinding {
-        if let found = wsConfig.agents.first(where: { $0.id == agent.id }) {
+        if let found = wsConfig.agents.first(where: { $0.id.lowercased() == agent.id.lowercased() }) {
             return found
         }
-        return BotAgentBinding(id: agent.id, enabled: false, permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto")
-    }
-
-    private func setPrimaryAgent(_ agent: AgyAgentCLI) {
-        var next = wsConfig
-        next.primary_agent = agent.id
-        if let idx = next.agents.firstIndex(where: { $0.id == agent.id }) {
-            next.agents[idx].enabled = true
-        } else {
-            next.agents.append(BotAgentBinding(id: agent.id, enabled: true, permission: agent.default_mode ?? "auto"))
-        }
-        persistWorkspaceConfig(next)
+        return BotAgentBinding(id: agent.id, enabled: false, permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto", model: nil, effort: nil)
     }
 
     private func setAgentEnabled(_ agent: AgyAgentCLI, enabled: Bool) {
         var next = wsConfig
-        if let idx = next.agents.firstIndex(where: { $0.id == agent.id }) {
+        if let idx = next.agents.firstIndex(where: { $0.id.lowercased() == agent.id.lowercased() }) {
             next.agents[idx].enabled = enabled
         } else {
-            next.agents.append(BotAgentBinding(id: agent.id, enabled: enabled, permission: agent.default_mode ?? "auto"))
-        }
-        if !enabled && next.primary_agent == agent.id {
-            next.primary_agent = next.agents.first(where: \.enabled)?.id
+            next.agents.append(BotAgentBinding(id: agent.id, enabled: enabled, permission: agent.default_mode ?? "auto", model: nil, effort: nil))
         }
         persistWorkspaceConfig(next)
     }
 
     private func setAgentPermission(_ agent: AgyAgentCLI, permission: String) {
         var next = wsConfig
-        if let idx = next.agents.firstIndex(where: { $0.id == agent.id }) {
+        if let idx = next.agents.firstIndex(where: { $0.id.lowercased() == agent.id.lowercased() }) {
             next.agents[idx].permission = permission
         } else {
-            next.agents.append(BotAgentBinding(id: agent.id, enabled: true, permission: permission))
+            next.agents.append(BotAgentBinding(id: agent.id, enabled: true, permission: permission, model: nil, effort: nil))
+        }
+        persistWorkspaceConfig(next)
+    }
+
+    private func setAgentModel(_ agent: AgyAgentCLI, model: String) {
+        var next = wsConfig
+        let clean = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let val = (clean.isEmpty || clean.lowercased() == "default") ? nil : clean
+        if let idx = next.agents.firstIndex(where: { $0.id.lowercased() == agent.id.lowercased() }) {
+            next.agents[idx].model = val
+        } else {
+            next.agents.append(BotAgentBinding(id: agent.id, enabled: true, permission: agent.default_mode ?? "auto", model: val, effort: nil))
+        }
+        persistWorkspaceConfig(next)
+    }
+
+    private func setAgentEffort(_ agent: AgyAgentCLI, effort: String) {
+        var next = wsConfig
+        let clean = effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let val = (clean.isEmpty || clean == "default") ? nil : clean
+        if let idx = next.agents.firstIndex(where: { $0.id.lowercased() == agent.id.lowercased() }) {
+            next.agents[idx].effort = val
+        } else {
+            next.agents.append(BotAgentBinding(id: agent.id, enabled: true, permission: agent.default_mode ?? "auto", model: nil, effort: val))
         }
         persistWorkspaceConfig(next)
     }
@@ -973,6 +1164,30 @@ struct BotSettingsDrawer: View {
         case "on-request", "default": return "Ask"
         case "plan": return "Plan"
         case "auto": return "Auto"
+        default: return raw
+        }
+    }
+
+    static func effortDisplayLabel(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "", "default": return "默认力度"
+        case "low": return "低 (low)"
+        case "medium": return "中 (medium)"
+        case "high": return "高 (high)"
+        case "xhigh": return "超高 (xhigh)"
+        case "max": return "最大 (max)"
+        default: return raw
+        }
+    }
+
+    static func shortEffortLabel(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "", "default": return "默认力度"
+        case "low": return "Low"
+        case "medium": return "Med"
+        case "high": return "High"
+        case "xhigh": return "XHigh"
+        case "max": return "Max"
         default: return raw
         }
     }
@@ -1220,22 +1435,6 @@ struct BotSettingsDrawer: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    Haptics.tap()
-                    showingParallelAgentsSheet = true
-                } label: {
-                    Label("多 Agent 并行池", systemImage: "arrow.triangle.branch")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(Theme.fg)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10.5)
-                        .background(Theme.s2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
-                }
-                .buttonStyle(GlassPressStyle())
-            }
-
             if let onOpenTasks {
                 HStack(spacing: 10) {
                     Button {
@@ -1375,185 +1574,5 @@ struct BotSettingsDrawer: View {
             trailing()
         }
         .padding(.horizontal, 4)
-    }
-}
-
-// MARK: - iOS 多 Agent 并行池与 Worktree 分支管理弹窗
-
-private struct IOSParallelAgentsSheet: View {
-    let session: BotSession
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var tasks: [V2CLITask] = []
-    @State private var loading = true
-    @State private var activeDiff: V2CLIDiffReport?
-    @State private var statusText: String?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let statusText, !statusText.isEmpty {
-                    Section {
-                        Text(statusText).font(.footnote).foregroundStyle(Theme.fg2)
-                    }
-                }
-                if loading && tasks.isEmpty {
-                    HStack { ProgressView(); Text("正在加载多 Agent 并行任务…").foregroundStyle(Theme.fg3) }
-                } else if tasks.isEmpty {
-                    ContentUnavailableView("暂无多 Agent 并行任务", systemImage: "arrow.triangle.branch", description: Text("Bot 派发给 Claude / Codex / AGY / Grok 的 Worktree 任务会显示在这里"))
-                } else {
-                    ForEach(tasks) { t in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                Text("\(t.cli) · \(t.mode)")
-                                    .font(.subheadline.weight(.semibold))
-                                if let role = t.role, !role.isEmpty {
-                                    Text(role)
-                                        .font(.caption2.weight(.medium))
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Theme.accent.opacity(0.14), in: Capsule())
-                                        .foregroundStyle(Theme.accent)
-                                }
-                                Spacer()
-                                Text(t.status)
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.fg3)
-                            }
-                            if let branch = t.branch, !branch.isEmpty {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "arrow.triangle.branch").font(.caption2)
-                                    Text(branch).font(.caption.monospaced()).lineLimit(1)
-                                    if t.merged == true {
-                                        Text("已合并").font(.caption2.weight(.medium)).foregroundStyle(Theme.ok)
-                                    }
-                                }
-                                .foregroundStyle(Theme.fg3)
-                            }
-                            if let brief = t.prompt_brief, !brief.isEmpty {
-                                Text(brief).font(.caption).foregroundStyle(Theme.fg2).lineLimit(2)
-                            }
-                            if let summary = t.summary, !summary.isEmpty {
-                                Text(summary).font(.caption2.monospaced()).foregroundStyle(Theme.fg3).lineLimit(3)
-                            }
-                            HStack(spacing: 10) {
-                                if let branch = t.branch, !branch.isEmpty {
-                                    Button("查看 Diff") {
-                                        Task {
-                                            do {
-                                                activeDiff = try await session.loadCLIDiff(taskID: t.id)
-                                            } catch {
-                                                statusText = error.localizedDescription
-                                            }
-                                        }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-
-                                    if t.merged != true {
-                                        Button("合并分支") {
-                                            Task {
-                                                do {
-                                                    let res = try await session.mergeCLITask(taskID: t.id, cleanup: true)
-                                                    statusText = res.summary
-                                                    await reload()
-                                                    Haptics.success()
-                                                } catch {
-                                                    statusText = error.localizedDescription
-                                                    Haptics.error()
-                                                }
-                                            }
-                                        }
-                                        .buttonStyle(.borderedProminent)
-                                        .controlSize(.small)
-                                    }
-                                    if t.cleaned_up != true {
-                                        Button("清理") {
-                                            Task {
-                                                do {
-                                                    try await session.cleanupCLIWorktree(taskID: t.id)
-                                                    statusText = "已清理 Worktree"
-                                                    await reload()
-                                                } catch {
-                                                    statusText = error.localizedDescription
-                                                }
-                                            }
-                                        }
-                                        .buttonStyle(.bordered)
-                                        .controlSize(.small)
-                                    }
-                                }
-                                if t.status == "running" || t.status == "queued" {
-                                    Button("叫停", role: .destructive) {
-                                        Task {
-                                            try? await session.cancelCLITask(taskID: t.id)
-                                            await reload()
-                                        }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-                            }
-                            .padding(.top, 2)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            }
-            .navigationTitle("多 Agent 并行池")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
-                }
-            }
-            .task { await reload() }
-            .sheet(item: Binding(
-                get: { activeDiff.map { DiffSheetBox(report: $0) } },
-                set: { if $0 == nil { activeDiff = nil } }
-            )) { box in
-                NavigationStack {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("\(box.report.base_branch) → \(box.report.branch)")
-                                .font(.footnote.monospaced().weight(.semibold))
-                            if let stat = box.report.stat, !stat.isEmpty {
-                                Text(stat).font(.caption.monospaced()).foregroundStyle(Theme.fg3)
-                            }
-                            Text(box.report.patch ?? "无差异")
-                                .font(.caption2.monospaced())
-                                .textSelection(.enabled)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                    }
-                    .navigationTitle("分支代码差异")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { activeDiff = nil }
-                        }
-                    }
-                }
-            }
-        }
-        .tint(Theme.accent)
-    }
-
-    private struct DiffSheetBox: Identifiable {
-        let report: V2CLIDiffReport
-        var id: String { report.task_id + ":" + report.branch }
-    }
-
-    private func reload() async {
-        loading = true
-        defer { loading = false }
-        do {
-            tasks = try await session.loadCLITasks()
-        } catch {
-            statusText = error.localizedDescription
-        }
     }
 }

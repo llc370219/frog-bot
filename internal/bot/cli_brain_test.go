@@ -260,3 +260,101 @@ func TestCLIBrainModeWithMCPBridgeFocusAndDispatch(t *testing.T) {
 		t.Fatalf("expected brain reset to open fresh session, created=%d", createdCount.Load())
 	}
 }
+
+func TestBotAgentWhitelistModelEffortAndCLIBrainEffort(t *testing.T) {
+	tmp := t.TempDir()
+	bs, err := OpenBots(Config{
+		Name:      "WhitelistFrog",
+		DataDir:   tmp + "/data",
+		Workspace: tmp + "/ws",
+	})
+	if err != nil {
+		t.Fatalf("OpenBots: %v", err)
+	}
+	defer bs.Close()
+
+	// 1. Save CLI Brain with model + effort
+	saved, err := bs.main.saveRoutes(APISettings{
+		ChatEngine:    "cli",
+		ChatCLI:       "claude",
+		ChatCLIModel:  "sonnet",
+		ChatCLIEffort: "high",
+	})
+	if err != nil {
+		t.Fatalf("saveRoutes: %v", err)
+	}
+	if saved.ChatCLIEffort != "high" {
+		t.Fatalf("expected ChatCLIEffort=high, got %+v", saved)
+	}
+	h := bs.Handler()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/bots/main/info", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"chat_cli_effort":"high"`) {
+		t.Fatalf("expected chat_cli_effort in /api/bots/main/info, got %d %s", w.Code, w.Body.String())
+	}
+
+	// 2. Configure BotAgentBindings: enable claude (plan, opus, xhigh) and disable grok
+	if _, err := bs.main.SaveWorkspaceConfig(BotWorkspaceConfig{
+		ThinkingEnabled: true,
+		Agents: []BotAgentBinding{
+			{ID: "claude", Enabled: true, Permission: "plan", Model: "opus", Effort: "xhigh"},
+			{ID: "grok", Enabled: false, Permission: "auto", Model: "grok-4.6", Effort: "medium"},
+		},
+	}); err != nil {
+		t.Fatalf("SaveWorkspaceConfig: %v", err)
+	}
+
+	// Verify brief() lists claude with configured model/effort and NOT disabled grok
+	brief := bs.main.brief()
+	if !strings.Contains(brief, "claude") || !strings.Contains(brief, "opus") || !strings.Contains(brief, "xhigh") {
+		t.Fatalf("expected enabled agent config in brief(), got:\n%s", brief)
+	}
+	if strings.Contains(brief, "grok") {
+		t.Fatalf("disabled agent grok must not appear in brief(), got:\n%s", brief)
+	}
+
+	// Verify dispatch_cli_task rejects disabled CLI and propagates configured Model/Effort/Plan mode for enabled CLI
+	bs.v2.Quota.AvailabilityCheck = func(string) bool { return true }
+	var mu sync.Mutex
+	var gotReq clipool.CLITaskRequest
+	bs.v2.CLIPool.BuildCommandEx = func(ctx context.Context, cli string, req clipool.CLITaskRequest, execDir, prompt string) (*exec.Cmd, error) {
+		mu.Lock()
+		gotReq = req
+		mu.Unlock()
+		return exec.CommandContext(ctx, "/bin/sh", "-c", "echo OK"), nil
+	}
+
+	// Disabled grok -> rejected by whitelist!
+	rec := httptest.NewRecorder()
+	reqBad := httptest.NewRequest("POST", "/api/v2/cli/tasks", strings.NewReader(`{"bot_id":"main","cli_preference":"grok","task_prompt":"review code"}`))
+	reqBad.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, reqBad)
+	if rec.Code == 200 || !strings.Contains(rec.Body.String(), "未启用") {
+		t.Fatalf("expected disabled CLI grok to be rejected by whitelist, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Enabled claude -> succeeds, inherits plan mode + opus + xhigh!
+	rec2 := httptest.NewRecorder()
+	reqGood := httptest.NewRequest("POST", "/api/v2/cli/tasks", strings.NewReader(`{"bot_id":"main","cli_preference":"claude","mode":"auto","task_prompt":"inspect architecture"}`))
+	reqGood.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec2, reqGood)
+	if rec2.Code != 200 {
+		t.Fatalf("expected enabled CLI claude to succeed, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		m := gotReq.Model
+		e := gotReq.Effort
+		md := gotReq.Mode
+		mu.Unlock()
+		if m != "" {
+			if m != "opus" || e != "xhigh" || md != "plan" {
+				t.Fatalf("expected inherited model=opus effort=xhigh mode=plan, got model=%q effort=%q mode=%q", m, e, md)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for dispatched CLI command")
+}

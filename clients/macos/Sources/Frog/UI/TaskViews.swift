@@ -443,6 +443,15 @@ struct TaskDock: View {
 struct TaskTray: View {
     let session: BotSession
 
+    @State private var expandedDiffTaskID: String?
+    @State private var diffReport: V2CLIDiffReport?
+    @State private var cliNote: String?
+    @State private var cliBusy = false
+
+    private var cliTasks: [V2CLITask] {
+        session.server.gateway.cliTasks.filter { $0.botID == session.ref.bot }
+    }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let now = ctx.date.timeIntervalSince1970 * 1000
@@ -456,7 +465,8 @@ struct TaskTray: View {
                     .sorted { ($0.ended ?? 0) > ($1.ended ?? 0) }
                     .prefix(3)
             )
-            let isEmpty = running.isEmpty && queued.isEmpty && paused.isEmpty && done.isEmpty
+            let agents = cliTasks
+            let isEmpty = running.isEmpty && queued.isEmpty && paused.isEmpty && done.isEmpty && agents.isEmpty
 
             if isEmpty {
                 VStack(spacing: 8) {
@@ -466,7 +476,7 @@ struct TaskTray: View {
                     Text("暂无后台任务")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Theme.fg2)
-                    Text("交给「\(session.profile.name)」的复杂操作会拆成后台任务，在这里实时展示进度。")
+                    Text("交给「\(session.profile.name)」的复杂操作或派发给外部 Agent 的任务，都会在这里实时展示。")
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.fg4)
                         .multilineTextAlignment(.center)
@@ -474,10 +484,20 @@ struct TaskTray: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 24)
-                .frame(width: 300)
+                .frame(width: 320)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
+                        if let note = cliNote, !note.isEmpty {
+                            Text(note)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.fg3)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 4)
+                        }
+                        if !agents.isEmpty {
+                            agentTasksSection(agents)
+                        }
                         group("等你确认", running.filter { $0.awaiting > 0 }, now: now, pos: pos)
                         group("运行中", running.filter { $0.awaiting == 0 }, now: now, pos: pos)
                         group("排队中", queued, now: now, pos: pos)
@@ -486,9 +506,203 @@ struct TaskTray: View {
                     }
                     .padding(8)
                 }
-                .frame(width: 440)
-                .frame(maxHeight: 420)
+                .frame(width: 460)
+                .frame(maxHeight: 460)
             }
+        }
+        .task {
+            await session.server.gateway.refreshStatusREST(session.server)
+        }
+    }
+
+    @ViewBuilder
+    private func agentTasksSection(_ list: [V2CLITask]) -> some View {
+        Text("Agent 协同任务")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Theme.fg4)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+
+        ForEach(list) { t in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    AgentIcon(id: t.cli, size: 16)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(CodingAgentMeta.displayName(t.cli))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(Theme.fg)
+                            if let role = t.role, !role.isEmpty {
+                                Text(role)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(Theme.accent)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Theme.accentSoft, in: Capsule())
+                            }
+                            if let m = t.model, !m.isEmpty {
+                                Text(m)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(Theme.fg3)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            Text(cliStatusLabel(t.status))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(cliStatusColor(t.status))
+                        }
+                        Text(t.promptBrief ?? t.id)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.fg3)
+                            .lineLimit(2)
+                        if let branch = t.branch, !branch.isEmpty {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.system(size: 9))
+                                Text(branch)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .lineLimit(1)
+                                if t.merged == true {
+                                    Text("已合并")
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(Theme.ok)
+                                }
+                            }
+                            .foregroundStyle(Theme.fg4)
+                        }
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    if let branch = t.branch, !branch.isEmpty {
+                        Button(expandedDiffTaskID == t.id ? "收起 Diff" : "查看 Diff") {
+                            toggleDiff(taskID: t.id)
+                        }
+                        .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
+                        .disabled(cliBusy)
+
+                        if t.merged != true && t.status == "completed" {
+                            Button("合并分支") {
+                                mergeAgentTask(taskID: t.id)
+                            }
+                            .buttonStyle(PillButtonStyle(kind: .primary, compact: true))
+                            .disabled(cliBusy)
+                        }
+                        if t.cleanedUp != true && t.status != "running" && t.status != "queued" {
+                            Button("清理") {
+                                cleanupAgentTask(taskID: t.id)
+                            }
+                            .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
+                            .disabled(cliBusy)
+                        }
+                    }
+                    if t.status == "running" || t.status == "queued" {
+                        Button("叫停") {
+                            session.server.gateway.cancelCLITask(taskID: t.id)
+                        }
+                        .buttonStyle(PillButtonStyle(kind: .danger, compact: true))
+                    }
+                    Spacer()
+                }
+
+                if expandedDiffTaskID == t.id, let diff = diffReport, diff.task_id == t.id {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(diff.base_branch) → \(diff.branch)（\((diff.files ?? []).count) 个文件）")
+                                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Theme.ok)
+                            if let stat = diff.stat, !stat.isEmpty {
+                                Text(stat)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(Theme.fg3)
+                            }
+                            Text((diff.patch ?? "").isEmpty ? "无代码差异" : (diff.patch ?? ""))
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(Theme.fg2)
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 160)
+                    .padding(8)
+                    .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+                }
+            }
+            .padding(9)
+            .background(Theme.s2.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func toggleDiff(taskID: String) {
+        if expandedDiffTaskID == taskID {
+            expandedDiffTaskID = nil
+            diffReport = nil
+            return
+        }
+        cliBusy = true
+        cliNote = nil
+        Task {
+            defer { cliBusy = false }
+            do {
+                diffReport = try await session.server.gateway.fetchCLIDiff(session.server, taskID: taskID)
+                expandedDiffTaskID = taskID
+            } catch {
+                cliNote = error.localizedDescription
+            }
+        }
+    }
+
+    private func mergeAgentTask(taskID: String) {
+        cliBusy = true
+        cliNote = nil
+        Task {
+            defer { cliBusy = false }
+            do {
+                let res = try await session.server.gateway.mergeCLITask(session.server, taskID: taskID, cleanup: true)
+                cliNote = res.summary
+                await session.server.gateway.refreshStatusREST(session.server)
+            } catch {
+                cliNote = error.localizedDescription
+            }
+        }
+    }
+
+    private func cleanupAgentTask(taskID: String) {
+        cliBusy = true
+        cliNote = nil
+        Task {
+            defer { cliBusy = false }
+            do {
+                try await session.server.gateway.cleanupCLIWorktree(session.server, taskID: taskID)
+                cliNote = "已清理任务分支与临时目录。"
+                await session.server.gateway.refreshStatusREST(session.server)
+            } catch {
+                cliNote = error.localizedDescription
+            }
+        }
+    }
+
+    private func cliStatusLabel(_ status: String) -> String {
+        switch status {
+        case "running": return "运行中"
+        case "queued": return "排队中"
+        case "completed": return "已完成"
+        case "failed": return "失败"
+        case "cancelled": return "已停止"
+        default: return status
+        }
+    }
+
+    private func cliStatusColor(_ status: String) -> Color {
+        switch status {
+        case "running": return Theme.accent
+        case "completed": return Theme.ok
+        case "failed": return Theme.danger
+        default: return Theme.fg3
         }
     }
 

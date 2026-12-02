@@ -13,7 +13,6 @@ enum SettingsPane: Hashable {
     case relay
     case server(UUID)
     case channels(BotRef)
-    case agents(BotRef)
     case account(UUID)
     case cliAuth(UUID)
     case proxyGateway(UUID)
@@ -21,7 +20,7 @@ enum SettingsPane: Hashable {
     var serverID: UUID? {
         switch self {
         case .server(let id), .account(let id), .cliAuth(let id), .proxyGateway(let id): return id
-        case .channels(let r), .agents(let r): return r.server
+        case .channels(let r): return r.server
         default: return nil
         }
     }
@@ -129,7 +128,7 @@ struct SettingsView: View {
 
     private var parent: SettingsPane? {
         switch pane {
-        case .channels(let r), .agents(let r): return .server(r.server)
+        case .channels(let r): return .server(r.server)
         case .account(let id), .cliAuth(let id), .proxyGateway(let id): return .server(id)
         default: return nil
         }
@@ -141,7 +140,7 @@ struct SettingsView: View {
         case .notify: return "通知"
         case .relay: return "Bot 互联"
         case .server(let id): return model.server(id)?.name ?? "服务器"
-        case .channels(let r), .agents(let r): return botName(r)
+        case .channels(let r): return botName(r)
         case .account: return "账号与登录"
         case .cliAuth: return "官方 CLI 登录"
         case .proxyGateway: return "前置 Bot 账号反代网关"
@@ -170,12 +169,6 @@ struct SettingsView: View {
         case .channels(let r):
             if let session = model.session(r) {
                 ChannelsPane(session: session).id(r)
-            } else {
-                unavailable
-            }
-        case .agents(let r):
-            if let session = model.session(r) {
-                AgentsPane(session: session).id(r)
             } else {
                 unavailable
             }
@@ -444,25 +437,6 @@ private struct ServerPane: View {
         bots.first { $0.ref.key == botKey }?.ref ?? bots.first?.ref
     }
 
-    private var selectedBotAgentSummary: String {
-        guard let ref = selectedRef else { return "Frog（内置）" }
-        let ws = model.workspace(for: server)
-        let cfg = ref.device == "local"
-            ? (ws.workspaceConfigs[ref.bot] ?? model.session(ref)?.workspaceConfig ?? .default)
-            : (model.session(ref)?.workspaceConfig ?? .default)
-        let enabled = cfg.agents.filter(\.enabled)
-        if let primary = cfg.primary_agent, !primary.isEmpty,
-           enabled.contains(where: { $0.id.lowercased() == primary.lowercased() }) {
-            let name = CodingAgentMeta.displayName(primary)
-            return enabled.count > 1 ? "\(name) 等 \(enabled.count) 个 CLI" : name
-        }
-        if let first = enabled.first {
-            let name = CodingAgentMeta.displayName(first.id)
-            return enabled.count > 1 ? "\(name) 等 \(enabled.count) 个 CLI" : name
-        }
-        return "Frog（内置）"
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             GroupHeader(text: "连接")
@@ -503,7 +477,7 @@ private struct ServerPane: View {
                 }
             }
 
-            GroupHeader(text: "Bot 的模型和 Agent")
+            GroupHeader(text: "Bot 的模型与渠道")
             if bots.isEmpty {
                 Caption(text: server.status == .needsLogin ? "重新登录后才能读取这台服务器的设置。" : "这台服务器上还没有可设置的 Bot。")
             } else {
@@ -516,7 +490,7 @@ private struct ServerPane: View {
                         .fixedSize()
                     }
                     RowDivider()
-                    FormRow(title: "聊天模型") {
+                    FormRow(title: "聊天大脑 / 模型") {
                         Text(chatLabel).foregroundStyle(Theme.fg3).lineLimit(1)
                     }
                     RowDivider()
@@ -524,19 +498,13 @@ private struct ServerPane: View {
                         Text(agentLabel).foregroundStyle(Theme.fg3).lineLimit(1)
                     }
                     RowDivider()
-                    FormRow(title: "API 渠道") {
+                    FormRow(title: "大脑与 API 渠道") {
                         Text(settings.map { "\($0.channels.count) 个渠道" } ?? "—").foregroundStyle(Theme.fg3)
                         Button("管理…") { if let r = selectedRef { go(.channels(r)) } }
                             .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
                     }
-                    RowDivider()
-                    FormRow(title: "Agent") {
-                        Text(selectedBotAgentSummary).foregroundStyle(Theme.fg3).lineLimit(1)
-                        Button("管理…") { if let r = selectedRef { go(.agents(r)) } }
-                            .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
-                    }
                 }
-                Caption(text: "API 渠道整台设备共用；聊天模型、任务模型和 Agent 每个 Bot 各自选，互不影响。也可以在聊天窗口顶部直接换聊天模型。")
+                Caption(text: "API 渠道整台设备共用；聊天大脑与模型每个 Bot 各自选，互不影响。可用 Agent 请在聊天窗口顶部的控制面板开启。")
             }
 
             GroupHeader(text: "官方 CLI 与前置 Bot 反代")
@@ -660,6 +628,12 @@ private struct ServerPane: View {
 
     private var chatLabel: String {
         guard let s = settings else { return "—" }
+        if s.isCLIBrain {
+            var parts = ["CLI · \(CodingAgentMeta.displayName(s.brainCLIID))"]
+            if let m = s.chat_cli_model, !m.isEmpty, m.lowercased() != "default" { parts.append(m) }
+            if !s.brainEffort.isEmpty { parts.append(s.brainEffort) }
+            return parts.joined(separator: " · ")
+        }
         if s.env_override == true { return "由环境变量指定" }
         let ch = s.channel(s.chatChannelID)?.name
         return s.chatModel.isEmpty ? "未选择" : [ch, s.chatModel].compactMap { $0 }.joined(separator: " · ")

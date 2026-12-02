@@ -102,11 +102,11 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 			}),
 
 		mk("focus_manage",
-			"维护本 Bot 极简的当前大方向与假设便利贴（FOCUS.md，硬上限 600 字），支持 read|set|clear。只记核心主线、3-5 条粗粒度重点与待验证假设，不写细节步骤；方向可变，不破坏 Prompt Cache，下一轮立即在动态上下文生效。",
+			"维护本 Bot 的长期目标与规划清单（上限 600 字），支持 read|set|clear。Bot 与用户均可随时更新，下一轮对话立即生效。",
 			`{"type":"object","properties":{"action":{"type":"string","enum":["read","set","clear"]},"content":{"type":"string"}},"required":["action"]}`,
 			func(ctx context.Context, raw json.RawMessage) (string, error) {
 				if b.v2 == nil || b.v2.Hermes == nil || b.v2.Hermes.FocusBlock == nil {
-					return "", errors.New("FOCUS.md 方向模块未初始化")
+					return "", errors.New("目标与规划模块未初始化")
 				}
 				v, err := readArgs[struct {
 					Action  string `json:"action"`
@@ -117,7 +117,7 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 				}
 				act := strings.ToLower(strings.TrimSpace(v.Action))
 				if act != "" && act != "read" && act != "get" {
-					if err := enforceTaintedAction(ctx, "focus_manage", fmt.Sprintf("%s FOCUS.md: %s", act, v.Content)); err != nil {
+					if err := enforceTaintedAction(ctx, "focus_manage", fmt.Sprintf("%s 目标与规划: %s", act, v.Content)); err != nil {
 						return "", err
 					}
 				}
@@ -217,8 +217,8 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 			}),
 
 		mk("dispatch_cli_task",
-			"异步调度降权隔离的本机官方 Coding CLI 池（claude/codex/agy/grok/gemini）并行执行开发、文档或审核任务。支持 worktree=true 在独立 Git 分支并行写入互不冲突；审核任务可设 mode=plan + target_task_id 自动附带目标分支 diff，并可选 json_schema 要求结构化结论。立即返回 task_id，完成后回调摘要。",
-			`{"type":"object","properties":{"mode":{"type":"string","enum":["plan","auto"]},"cli_preference":{"type":"string","description":"指定执行器，如 claude|codex|agy|grok|gemini"},"role":{"type":"string","description":"协作角色标签，如 frontend|backend|docs|review"},"worktree":{"type":"boolean","description":"在 Git 仓库中启用独立 worktree 分支隔离，允许多个 Agent 同时写同一仓库（并行改代码时建议 true）"},"branch":{"type":"string","description":"可选自定义分支名后缀"},"target_task_id":{"type":"string","description":"审核类任务可填目标任务 ID，自动附带该任务分支的 git diff"},"json_schema":{"type":"string","description":"可选 JSON Schema 字符串，强制审核/结构化任务输出规范 JSON"},"task_prompt":{"type":"string"},"timeout":{"type":"integer"}},"required":["task_prompt"]}`,
+			"异步派单给当前 Bot 已启用的本机外部 Agent（如 agy/claude/codex/grok/gemini/pi）执行开发、文档或审核任务。支持 worktree=true 在独立 Git 分支并行写入互不冲突；审核任务可设 mode=plan + target_task_id 自动附带目标分支 diff，并可选 json_schema 要求结构化结论。立即返回 task_id，完成后回调摘要。",
+			`{"type":"object","properties":{"mode":{"type":"string","enum":["plan","auto"]},"cli_preference":{"type":"string","description":"指定执行器（必须在本 Bot 已启用的 Agent 列表中）"},"model":{"type":"string","description":"可选覆盖模型 ID，留空则沿用该 Agent 配置的模型"},"effort":{"type":"string","description":"可选覆盖思考力度（low|medium|high|xhigh|max），留空则沿用该 Agent 配置"},"role":{"type":"string","description":"协作角色标签，如 frontend|backend|docs|review"},"worktree":{"type":"boolean","description":"在 Git 仓库中启用独立 worktree 分支隔离，允许多个 Agent 同时写同一仓库（并行改代码时建议 true）"},"branch":{"type":"string","description":"可选自定义分支名后缀"},"target_task_id":{"type":"string","description":"审核类任务可填目标任务 ID，自动附带该任务分支的 git diff"},"json_schema":{"type":"string","description":"可选 JSON Schema 字符串，强制审核/结构化任务输出规范 JSON"},"task_prompt":{"type":"string"},"timeout":{"type":"integer"}},"required":["task_prompt"]}`,
 			func(ctx context.Context, raw json.RawMessage) (string, error) {
 				hr := b.hostRuntime()
 				if hr == nil || hr.CLIPool == nil {
@@ -227,6 +227,8 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 				v, err := readArgs[struct {
 					Mode          string `json:"mode"`
 					CLIPreference string `json:"cli_preference"`
+					Model         string `json:"model"`
+					Effort        string `json:"effort"`
 					Role          string `json:"role"`
 					Worktree      bool   `json:"worktree"`
 					Branch        string `json:"branch"`
@@ -235,6 +237,10 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 					TaskPrompt    string `json:"task_prompt"`
 					Timeout       int    `json:"timeout"`
 				}](raw)
+				if err != nil {
+					return "", err
+				}
+				mode, model, effort, allowed, err := b.resolveCLIDispatchOptions(v.CLIPreference, v.Mode, v.Model, v.Effort)
 				if err != nil {
 					return "", err
 				}
@@ -256,9 +262,13 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 				tainted := b.v2 != nil && b.v2.Taint != nil && b.v2.Taint.IsTainted()
 				st, err := hr.CLIPool.Dispatch(hr.ctx, clipool.CLITaskRequest{
 					BotID:          b.ID(),
-					Mode:           v.Mode,
+					Mode:           mode,
 					Role:           v.Role,
 					CLIPreference:  v.CLIPreference,
+					Model:          model,
+					Effort:         effort,
+					FallbackChain:  allowed,
+					AllowedCLIs:    allowed,
 					TaskPrompt:     prompt,
 					Workspace:      b.cfg.Workspace,
 					LogsDir:        logsDir,
@@ -443,4 +453,73 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 				return fmt.Sprintf("已通过 FrogLink 端到端加密通道派发至 %s（消息 ID：%s，污点传递：%t）。", pm.ToBot, pm.ID, pm.Tainted), nil
 			}),
 	}
+}
+
+// resolveCLIDispatchOptions enforces the Bot's enabled Agent whitelist (WorkspaceConfig.Agents)
+// and automatically inherits each enabled Agent's configured Permission, Model, and Effort.
+func (b *Bot) resolveCLIDispatchOptions(cliPref, mode, model, effort string) (string, string, string, []string, error) {
+	wsCfg := b.WorkspaceConfig()
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	model = strings.TrimSpace(model)
+	if strings.EqualFold(model, "default") {
+		model = ""
+	}
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "default" {
+		effort = ""
+	}
+	if len(wsCfg.Agents) == 0 {
+		return mode, model, effort, nil, nil
+	}
+
+	enabledByID := make(map[string]BotAgentBinding, len(wsCfg.Agents))
+	enabledList := make([]string, 0, len(wsCfg.Agents))
+	for _, a := range wsCfg.Agents {
+		if !a.Enabled {
+			continue
+		}
+		id := strings.ToLower(strings.TrimSpace(a.ID))
+		if id == "antigravity" {
+			id = "agy"
+		}
+		if id == "" {
+			continue
+		}
+		if _, exists := enabledByID[id]; !exists {
+			enabledByID[id] = a
+			enabledList = append(enabledList, id)
+		}
+	}
+	if len(enabledList) == 0 {
+		return "", "", "", nil, errors.New("当前 Bot 尚未启用任何外部 Agent，请先在设置中开启允许调用的 Agent")
+	}
+
+	pref := strings.ToLower(strings.TrimSpace(cliPref))
+	if pref == "antigravity" {
+		pref = "agy"
+	}
+	var binding BotAgentBinding
+	if pref != "" {
+		matched, ok := enabledByID[pref]
+		if !ok {
+			return "", "", "", nil, fmt.Errorf("当前 Bot 未启用 Agent「%s」，仅允许调用：%s", pref, strings.Join(enabledList, "、"))
+		}
+		binding = matched
+	} else {
+		binding = enabledByID[enabledList[0]]
+	}
+
+	perm := strings.ToLower(strings.TrimSpace(binding.Permission))
+	if perm == "plan" {
+		mode = "plan"
+	} else if mode == "" {
+		mode = "auto"
+	}
+	if model == "" && binding.Model != "" && !strings.EqualFold(binding.Model, "default") {
+		model = binding.Model
+	}
+	if effort == "" && binding.Effort != "" && !strings.EqualFold(binding.Effort, "default") {
+		effort = binding.Effort
+	}
+	return mode, model, effort, enabledList, nil
 }

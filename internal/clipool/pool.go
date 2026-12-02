@@ -32,7 +32,10 @@ type CLITaskRequest struct {
 	Mode           string   `json:"mode"` // "plan" | "auto"
 	Role           string   `json:"role,omitempty"`
 	CLIPreference  string   `json:"cli_preference,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
 	FallbackChain  []string `json:"fallback_chain,omitempty"`
+	AllowedCLIs    []string `json:"allowed_clis,omitempty"`
 	TaskPrompt     string   `json:"task_prompt"`
 	Workspace      string   `json:"workspace"`
 	LogsDir        string   `json:"logs_dir"`
@@ -53,6 +56,8 @@ type CLITaskState struct {
 	BotID            string    `json:"bot_id"`
 	CLI              string    `json:"cli"`
 	Mode             string    `json:"mode"`
+	Model            string    `json:"model,omitempty"`
+	Effort           string    `json:"effort,omitempty"`
 	Role             string    `json:"role,omitempty"`
 	Status           string    `json:"status"` // queued | running | completed | failed | cancelled
 	LogPath          string    `json:"log_path"`
@@ -184,7 +189,7 @@ func (p *LocalCLIPool) Dispatch(parentCtx context.Context, req CLITaskRequest) (
 		return CLITaskState{}, err
 	}
 
-	selectedCLI, err := p.Quota.SelectCLI(req.CLIPreference, req.FallbackChain)
+	selectedCLI, err := p.Quota.SelectCLIAllowed(req.CLIPreference, req.FallbackChain, req.AllowedCLIs)
 	if err != nil {
 		return CLITaskState{}, err
 	}
@@ -200,6 +205,8 @@ func (p *LocalCLIPool) Dispatch(parentCtx context.Context, req CLITaskRequest) (
 		BotID:        req.BotID,
 		CLI:          selectedCLI,
 		Mode:         req.Mode,
+		Model:        strings.TrimSpace(req.Model),
+		Effort:       strings.TrimSpace(req.Effort),
 		Role:         strings.TrimSpace(req.Role),
 		Status:       "queued",
 		LogPath:      logPath,
@@ -404,7 +411,7 @@ func (p *LocalCLIPool) runTask(ctx context.Context, at *activeTask, req CLITaskR
 	for attempt := 0; attempt < 2; attempt++ {
 		cli := at.state.CLI
 		if attempt > 0 {
-			nextCLI, err := p.Quota.SelectCLI("", req.FallbackChain)
+			nextCLI, err := p.Quota.SelectCLIAllowed("", req.FallbackChain, req.AllowedCLIs)
 			if err != nil || tried[nextCLI] {
 				break
 			}
@@ -718,12 +725,20 @@ func defaultCLICommandEx(ctx context.Context, cli string, req CLITaskRequest, wo
 	if err != nil {
 		return nil, err
 	}
-	return buildCLICommandArgs(ctx, exe, cli, req.Mode, req.JSONSchema, prompt), nil
+	return buildCLICommandArgs(ctx, exe, cli, req.Mode, req.Model, req.Effort, req.JSONSchema, prompt), nil
 }
 
 // buildCLICommandArgs constructs the exact headless argv for each supported specialist Agent CLI.
-func buildCLICommandArgs(ctx context.Context, exe, cli, mode, jsonSchema, prompt string) *exec.Cmd {
+func buildCLICommandArgs(ctx context.Context, exe, cli, mode, model, effort, jsonSchema, prompt string) *exec.Cmd {
 	schema := strings.TrimSpace(jsonSchema)
+	model = strings.TrimSpace(model)
+	if strings.EqualFold(model, "default") {
+		model = ""
+	}
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "default" {
+		effort = ""
+	}
 	switch strings.ToLower(strings.TrimSpace(cli)) {
 	case "claude":
 		args := []string{"-p", "--output-format", "text"}
@@ -731,6 +746,12 @@ func buildCLICommandArgs(ctx context.Context, exe, cli, mode, jsonSchema, prompt
 			args = append(args, "--permission-mode", "plan")
 		} else {
 			args = append(args, "--dangerously-skip-permissions")
+		}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
+		if effort != "" {
+			args = append(args, "--effort", effort)
 		}
 		if schema != "" {
 			args = append(args, "--json-schema", schema)
@@ -744,6 +765,12 @@ func buildCLICommandArgs(ctx context.Context, exe, cli, mode, jsonSchema, prompt
 		} else {
 			args = append(args, "--full-auto")
 		}
+		if model != "" {
+			args = append(args, "-m", model)
+		}
+		if effort != "" {
+			args = append(args, "-c", "model_reasoning_effort="+effort)
+		}
 		args = append(args, prompt)
 		return exec.CommandContext(ctx, exe, args...)
 	case "agy", "antigravity":
@@ -752,6 +779,12 @@ func buildCLICommandArgs(ctx context.Context, exe, cli, mode, jsonSchema, prompt
 			args = append(args, "--mode", "plan")
 		} else {
 			args = append(args, "--mode", "auto", "--dangerously-skip-permissions")
+		}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
+		if effort != "" {
+			args = append(args, "--effort", effort)
 		}
 		if schema != "" {
 			args = append(args, "--json-schema", schema)
@@ -764,6 +797,12 @@ func buildCLICommandArgs(ctx context.Context, exe, cli, mode, jsonSchema, prompt
 		} else {
 			args = append(args, "--permission-mode", "bypassPermissions")
 		}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
+		if effort != "" {
+			args = append(args, "--reasoning-effort", effort)
+		}
 		if schema != "" {
 			args = append(args, "--json-schema", schema)
 		} else {
@@ -775,6 +814,22 @@ func buildCLICommandArgs(ctx context.Context, exe, cli, mode, jsonSchema, prompt
 		if mode == "auto" {
 			args = append(args, "--yolo")
 		}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
+		return exec.CommandContext(ctx, exe, args...)
+	case "pi":
+		args := []string{"-p"}
+		if mode == "plan" {
+			args = append(args, "--tools", "read,grep,find,ls")
+		}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
+		if effort != "" {
+			args = append(args, "--thinking", effort)
+		}
+		args = append(args, prompt)
 		return exec.CommandContext(ctx, exe, args...)
 	default:
 		return exec.CommandContext(ctx, exe, "-p", prompt)

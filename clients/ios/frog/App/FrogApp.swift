@@ -56,7 +56,6 @@ enum Nav: Hashable {
     case scheduler(BotRef)
     case bot(BotRef)
     case channels(BotRef)
-    case agents(BotRef)
     case agy(UUID)
     case agyChat(server: UUID, sessionID: String, projectID: String, title: String)
     case settings
@@ -222,8 +221,6 @@ struct RootView: View {
         case .bot(let ref): BotSettingsView(ref: ref)
         case .channels(let ref):
             if let s = model.session(ref) { ChannelsView(session: s) } else { Unavailable(text: "这台服务器现在连不上。") }
-        case .agents(let ref):
-            if let s = model.session(ref) { AgentsView(session: s) } else { Unavailable(text: "这台服务器现在连不上。") }
         case .agy(let id):
             if let s = model.server(id) { AgyHomeView(server: s, path: $path) } else { Unavailable(text: "这台服务器已经移除了。") }
         case .agyChat(let id, let sid, let pid, let title):

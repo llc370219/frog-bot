@@ -463,6 +463,7 @@ final class BotSession {
         var chat_engine: String
         var chat_cli: String
         var chat_cli_model: String
+        var chat_cli_effort: String
         var chat_cli_fallback_api: Bool
     }
 
@@ -476,6 +477,7 @@ final class BotSession {
         chatEngine: String = "api",
         chatCLI: String = "",
         chatCLIModel: String = "",
+        chatCLIEffort: String = "",
         chatCLIFallbackAPI: Bool = false
     ) async throws -> APISettings {
         let body = RoutesPayload(
@@ -486,6 +488,7 @@ final class BotSession {
             chat_engine: chatEngine,
             chat_cli: chatCLI,
             chat_cli_model: chatCLIModel,
+            chat_cli_effort: chatCLIEffort,
             chat_cli_fallback_api: chatCLIFallbackAPI
         )
         let saved: APISettings = try await client.send("POST", basePath + "/settings/routes", body: body)
@@ -505,9 +508,9 @@ final class BotSession {
         )
     }
 
-    /// 切换为第二种工作模式（CLI 大脑模式：agy / claude，免 API Key）
+    /// 切换为 CLI 大脑模式（agy / claude，免 API Key）
     @discardableResult
-    func setCLIBrain(cli: String, model: String = "", fallbackAPI: Bool = false) async throws -> APISettings {
+    func setCLIBrain(cli: String, model: String = "", effort: String = "", fallbackAPI: Bool = false) async throws -> APISettings {
         let s = try await loadSettings()
         return try await saveRoutes(
             chatChannel: s.default_provider_id ?? "",
@@ -517,11 +520,12 @@ final class BotSession {
             chatEngine: "cli",
             chatCLI: cli,
             chatCLIModel: model,
+            chatCLIEffort: effort,
             chatCLIFallbackAPI: fallbackAPI
         )
     }
 
-    // MARK: Bot 记忆、FOCUS.md 方向便利贴与大脑重置
+    // MARK: Bot 记忆、目标与规划及大脑重置
 
     func loadMemory() async throws -> BotMemoryView {
         try await client.get("/api/v2/bots/\(ref.bot)/memory")

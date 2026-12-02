@@ -26,14 +26,7 @@ struct BotAgentControlButton: View {
     }
 
     private var leadAgentID: String? {
-        if let p = currentConfig.primary_agent, !p.isEmpty,
-           enabledAgents.contains(where: { $0.id.lowercased() == p.lowercased() }) {
-            return p
-        }
-        if let p = currentConfig.primary_agent, !p.isEmpty, enabledAgents.isEmpty {
-            return p
-        }
-        return enabledAgents.first?.id
+        enabledAgents.first?.id
     }
 
     var body: some View {
@@ -56,7 +49,7 @@ struct BotAgentControlButton: View {
                     Image(systemName: "cpu")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.fg3)
-                    Text("控制 Agent")
+                    Text("可用 Agent")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Theme.fg3)
                         .lineLimit(1)
@@ -83,7 +76,7 @@ struct BotAgentControlButton: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("控制 Agent 与协作配置（主控 Agent / 执行权限 / 深度思考 / Bot 互联）")
+        .help("聊天大脑、目标规划与可用 Agent 配置")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             BotAgentControlPopover(session: session, isPresented: $open)
                 .environment(model)
@@ -175,10 +168,10 @@ struct BotAgentControlPopover: View {
                         .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
 
-                    // 0. 聊天大脑模式 & FOCUS.md 方向便利贴
+                    // 0. 聊天大脑模式 & 目标与规划
                     chatBrainAndFocusSection
 
-                    // 1. 控制 Agent（主控 / 开关 / 独立权限模式）
+                    // 1. 可用 Agent（开关 / 权限 / 模型 / 思考力度）
                     BotControlAgentSection(
                         server: session.server,
                         workspace: workspace,
@@ -227,7 +220,7 @@ struct BotAgentControlPopover: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.fg)
                     .lineLimit(1)
-                Text("控制 Agent 与协作配置")
+                Text("大脑、目标与可用 Agent")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.fg3)
             }
@@ -249,25 +242,81 @@ struct BotAgentControlPopover: View {
         .background(Theme.s1)
     }
 
-    // MARK: 聊天大脑工作模式 & FOCUS.md 方向便利贴
+    // MARK: 聊天大脑工作模式 & 目标与规划
+
+    private var installedBrainCLIs: [AgyAgentCLI] {
+        let supported = Set(["agy", "claude"])
+        return (workspace.agy.status?.agents ?? []).filter {
+            $0.installed && supported.contains($0.id.lowercased())
+        }
+    }
+
+    private func brainAgentMeta(_ id: String) -> AgyAgentCLI? {
+        workspace.agy.status?.agents?.first { $0.id.lowercased() == id.lowercased() }
+    }
+
+    private func brainModelOptions(for cliID: String, current: String) -> [AgyModelOption] {
+        var list: [AgyModelOption] = [AgyModelOption(id: "", name: "默认模型")]
+        var seen = Set<String>([""])
+        for m in brainAgentMeta(cliID)?.models ?? [] {
+            let cid = m.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cid.isEmpty || cid.lowercased() == "default" { continue }
+            if seen.insert(cid).inserted {
+                list.append(AgyModelOption(id: cid, name: m.name.isEmpty ? cid : m.name))
+            }
+        }
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cur.isEmpty && cur.lowercased() != "default" && !seen.contains(cur) {
+            list.append(AgyModelOption(id: cur, name: cur))
+        }
+        return list
+    }
+
+    private func brainEffortOptions(for cliID: String, current: String) -> [String] {
+        let defaults = ["low", "medium", "high", "xhigh", "max"]
+        var list = brainAgentMeta(cliID)?.efforts ?? defaults
+        if list.isEmpty { list = defaults }
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !cur.isEmpty && cur != "default" && !list.contains(cur) {
+            list.append(cur)
+        }
+        return [""] + list
+    }
 
     private var chatBrainAndFocusSection: some View {
         let isCLI = apiSettings?.isCLIBrain ?? (session.info?.chat_engine == "cli")
         let cliID = apiSettings?.brainCLIID ?? (session.info?.chat_cli ?? "agy")
+        let cliModel: String = {
+            let raw = (apiSettings?.chat_cli_model ?? session.info?.chat_cli_model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return raw.lowercased() == "default" ? "" : raw
+        }()
+        let cliEffort: String = {
+            let raw = (apiSettings?.chat_cli_effort ?? session.info?.chat_cli_effort ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return raw == "default" ? "" : raw
+        }()
+        let brainChoices: [(id: String, name: String)] = {
+            var res: [(id: String, name: String)] = installedBrainCLIs.map { (id: $0.id, name: $0.name) }
+            if !res.contains(where: { $0.id.lowercased() == cliID }) {
+                res.append((id: cliID, name: CodingAgentMeta.displayName(cliID)))
+            }
+            return res
+        }()
+        let modelOpts = brainModelOptions(for: cliID, current: cliModel)
+        let effortOpts = brainEffortOptions(for: cliID, current: cliEffort)
         let focusCount = focusText.trimmingCharacters(in: .whitespacesAndNewlines).count
         let focusDirty = focusText.trimmingCharacters(in: .whitespacesAndNewlines) != focusOriginal.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("聊天大脑模式")
+                    Text("聊天大脑")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Theme.fg3)
                     Spacer()
                     if savingBrain {
                         ProgressView().controlSize(.mini)
                     } else {
-                        Text(isCLI ? "CLI · \(cliID)" : "API 模式")
+                        Text(isCLI ? "CLI · \(CodingAgentMeta.displayName(cliID))" : "API 模式")
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(isCLI ? Theme.accent : Theme.fg4)
                     }
@@ -277,7 +326,10 @@ struct BotAgentControlPopover: View {
                 VStack(spacing: 8) {
                     Picker("", selection: Binding(
                         get: { isCLI ? "cli" : "api" },
-                        set: { mode in switchChatEngine(mode: mode, cli: cliID) }
+                        set: { mode in
+                            let targetCLI = installedBrainCLIs.first?.id ?? cliID
+                            switchChatEngine(mode: mode, cli: mode == "cli" ? (installedBrainCLIs.contains(where: { $0.id == cliID }) ? cliID : targetCLI) : cliID)
+                        }
                     )) {
                         Text("API 模型").tag("api")
                         Text("CLI 大脑（免 Key）").tag("cli")
@@ -288,14 +340,14 @@ struct BotAgentControlPopover: View {
 
                     if isCLI {
                         HStack(spacing: 6) {
-                            ForEach([("agy", "Antigravity"), ("claude", "Claude Code")], id: \.0) { id, label in
-                                let active = cliID == id
+                            ForEach(brainChoices, id: \.id) { item in
+                                let active = cliID == item.id
                                 Button {
-                                    switchChatEngine(mode: "cli", cli: id)
+                                    switchChatEngine(mode: "cli", cli: item.id, model: "", effort: "")
                                 } label: {
                                     HStack(spacing: 5) {
-                                        AgentIcon(id: id, size: 13)
-                                        Text(label)
+                                        AgentIcon(id: item.id, size: 13)
+                                        Text(item.name)
                                             .font(.system(size: 11.5, weight: active ? .semibold : .regular))
                                     }
                                     .frame(maxWidth: .infinity)
@@ -315,7 +367,78 @@ struct BotAgentControlPopover: View {
                                     .background(Theme.s3.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                             }
                             .buttonStyle(.plain)
-                            .help("重置大脑会话并刷新记忆快照")
+                            .help("重置大脑会话")
+                            .disabled(savingBrain)
+                        }
+
+                        HStack(spacing: 6) {
+                            Menu {
+                                ForEach(modelOpts) { opt in
+                                    Button {
+                                        switchChatEngine(mode: "cli", cli: cliID, model: opt.id, effort: cliEffort)
+                                    } label: {
+                                        if cliModel == opt.id {
+                                            Label(opt.name, systemImage: "checkmark")
+                                        } else {
+                                            Text(opt.name)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("模型:")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(Theme.fg4)
+                                    Text(modelOpts.first(where: { $0.id == cliModel })?.name ?? (cliModel.isEmpty ? "默认模型" : cliModel))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(Theme.fg2)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 2)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                        .foregroundStyle(Theme.fg4)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                            }
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .disabled(savingBrain)
+
+                            Menu {
+                                ForEach(effortOpts, id: \.self) { eff in
+                                    Button {
+                                        switchChatEngine(mode: "cli", cli: cliID, model: cliModel, effort: eff)
+                                    } label: {
+                                        if cliEffort == eff {
+                                            Label(BotControlAgentSection.effortDisplayLabel(eff), systemImage: "checkmark")
+                                        } else {
+                                            Text(BotControlAgentSection.effortDisplayLabel(eff))
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(BotControlAgentSection.shortEffortLabel(cliEffort))
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(Theme.fg2)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 7.5, weight: .bold))
+                                        .foregroundStyle(Theme.fg4)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                            }
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
                             .disabled(savingBrain)
                         }
                     }
@@ -327,7 +450,7 @@ struct BotAgentControlPopover: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("FOCUS.md · 当前大方向")
+                    Text("目标与规划")
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(Theme.fg3)
                     Spacer()
@@ -347,7 +470,7 @@ struct BotAgentControlPopover: View {
                         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
 
                     HStack(spacing: 6) {
-                        Text("极简主线与假设，不破缓存，下轮生效")
+                        Text("Bot 会维护这里的目标与规划清单，你随时可改")
                             .font(.system(size: 10))
                             .foregroundStyle(Theme.fg4)
                             .lineLimit(1)
@@ -369,7 +492,7 @@ struct BotAgentControlPopover: View {
         }
     }
 
-    private func switchChatEngine(mode: String, cli: String) {
+    private func switchChatEngine(mode: String, cli: String, model: String? = nil, effort: String? = nil) {
         savingBrain = true
         error = nil
         Task {
@@ -377,7 +500,12 @@ struct BotAgentControlPopover: View {
                 let s = try await session.loadSettings()
                 let saved: APISettings
                 if mode == "cli" {
-                    saved = try await session.setCLIBrain(cli: cli, model: s.chat_cli_model ?? "", fallbackAPI: s.chat_cli_fallback_api ?? false)
+                    saved = try await session.setCLIBrain(
+                        cli: cli,
+                        model: model ?? (s.chat_cli_model ?? ""),
+                        effort: effort ?? (s.chat_cli_effort ?? ""),
+                        fallbackAPI: s.chat_cli_fallback_api ?? false
+                    )
                 } else {
                     saved = try await session.saveRoutes(
                         chatChannel: s.default_provider_id ?? "",
@@ -675,7 +803,7 @@ struct BotAgentControlPopover: View {
     }
 }
 
-// MARK: - 可复用的「控制 Agent」列表组件（供 Popover 与 SettingsBotPanes 共同复用）
+// MARK: - 可复用的「可用 Agent」列表组件
 
 @MainActor
 struct BotControlAgentSection: View {
@@ -687,39 +815,18 @@ struct BotControlAgentSection: View {
 
     @State private var showingAll = false
 
-    /// 有什么显示什么：展示宿主机已安装的 Coding CLI；
-    /// 若某个 Agent 先前已启用绑定但后来卸载，仍保留以便手动关闭。
+    /// 仅展示宿主机已安装的 Coding CLI Agent
     private var availableAgents: [AgyAgentCLI] {
         let live = workspace.agy.status?.agents ?? []
-        let enabledIDs = Set(wsConfig.agents.filter(\.enabled).map { $0.id.lowercased() })
         var result: [AgyAgentCLI] = []
         var seen = Set<String>()
-
-        for agent in live where agent.installed || enabledIDs.contains(agent.id.lowercased()) {
+        for agent in live where agent.installed {
             let key = agent.id.lowercased()
             if seen.insert(key).inserted {
                 result.append(agent)
             }
         }
-        for binding in wsConfig.agents where binding.enabled && !seen.contains(binding.id.lowercased()) {
-            let key = binding.id.lowercased()
-            seen.insert(key)
-            result.append(AgyAgentCLI(
-                id: binding.id,
-                name: CodingAgentMeta.displayName(binding.id),
-                installed: false,
-                path: nil,
-                version: nil,
-                modes: nil,
-                models: nil,
-                default_mode: binding.permission ?? "auto",
-                default_model: nil
-            ))
-        }
-        return result.sorted { a, b in
-            if a.installed != b.installed { return a.installed }
-            return false
-        }
+        return result
     }
 
     var body: some View {
@@ -728,12 +835,12 @@ struct BotControlAgentSection: View {
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text("控制 Agent")
+                Text("可用 Agent")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(Theme.fg3)
 
                 if !all.isEmpty {
-                    Text("点击名称设为主控")
+                    Text("开启后 Bot 可按需调用")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Theme.fg4)
                 }
@@ -759,7 +866,7 @@ struct BotControlAgentSection: View {
                         Image(systemName: "terminal")
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.fg4)
-                        Text(workspace.agy.loading ? "正在检测主机已安装的 Coding CLI…" : "主机暂未检测到已安装的 Coding CLI")
+                        Text(workspace.agy.loading ? "正在检测主机已安装的 Agent CLI…" : "主机暂未检测到已安装的 Agent CLI")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.fg3)
                         Spacer()
@@ -776,70 +883,51 @@ struct BotControlAgentSection: View {
                 VStack(spacing: 0) {
                     ForEach(visible) { agent in
                         let binding = bindingForAgent(agent)
-                        let isPrimary = (wsConfig.primary_agent?.lowercased() == agent.id.lowercased()) && binding.enabled
 
-                        HStack(spacing: 8) {
-                            Button {
-                                setPrimaryAgent(agent)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    AgentIcon(id: agent.id, size: 22)
-                                        .opacity(agent.installed ? 1 : 0.45)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                AgentIcon(id: agent.id, size: 22)
 
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        HStack(spacing: 5) {
-                                            Text(agent.name)
-                                                .font(.system(size: 12.5, weight: isPrimary ? .semibold : .regular))
-                                                .foregroundStyle(binding.enabled ? Theme.fg : Theme.fg3)
-                                                .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(agent.name)
+                                        .font(.system(size: 12.5, weight: binding.enabled ? .semibold : .regular))
+                                        .foregroundStyle(binding.enabled ? Theme.fg : Theme.fg3)
+                                        .lineLimit(1)
 
-                                            if isPrimary {
-                                                Text("主控")
-                                                    .font(.system(size: 9.5, weight: .semibold))
-                                                    .foregroundStyle(Theme.onAccent)
-                                                    .padding(.horizontal, 5.5)
-                                                    .padding(.vertical, 1)
-                                                    .background(Theme.accent, in: Capsule())
-                                            }
-
-                                            if !agent.installed {
-                                                Text("未安装")
-                                                    .font(.system(size: 9.5, weight: .medium))
-                                                    .foregroundStyle(Theme.fg4)
-                                                    .padding(.horizontal, 5)
-                                                    .padding(.vertical, 1)
-                                                    .background(Theme.s3, in: Capsule())
-                                            }
-                                        }
-
-                                        if let ver = agent.version, !ver.isEmpty {
-                                            Text(ver)
-                                                .font(.system(size: 10, design: .monospaced))
-                                                .foregroundStyle(Theme.fg4)
-                                                .lineLimit(1)
-                                        }
+                                    if let ver = agent.version, !ver.isEmpty {
+                                        Text(ver)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(Theme.fg4)
+                                            .lineLimit(1)
                                     }
                                 }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("点击将 \(agent.name) 设为当前 Bot 的主控 Agent")
 
-                            Spacer(minLength: 4)
+                                Spacer(minLength: 4)
+
+                                if binding.enabled {
+                                    agentPermissionControl(
+                                        agent: agent,
+                                        current: binding.permission ?? agent.default_mode ?? agent.modes?.first?.id ?? "auto"
+                                    )
+                                }
+
+                                MonochromeSwitch(
+                                    isOn: Binding(
+                                        get: { binding.enabled },
+                                        set: { enabled in setAgentEnabled(agent, enabled: enabled) }
+                                    )
+                                )
+                            }
 
                             if binding.enabled {
-                                agentPermissionControl(
-                                    agent: agent,
-                                    current: binding.permission ?? agent.default_mode ?? agent.modes?.first?.id ?? "auto"
-                                )
+                                HStack(spacing: 6) {
+                                    agentModelControl(agent: agent, current: binding.model ?? "")
+                                    if !(agent.efforts ?? []).isEmpty {
+                                        agentEffortControl(agent: agent, current: binding.effort ?? "")
+                                    }
+                                }
+                                .padding(.leading, 30)
                             }
-
-                            MonochromeSwitch(
-                                isOn: Binding(
-                                    get: { binding.enabled },
-                                    set: { enabled in setAgentEnabled(agent, enabled: enabled) }
-                                )
-                            )
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
@@ -862,23 +950,10 @@ struct BotControlAgentSection: View {
         return BotAgentBinding(
             id: agent.id,
             enabled: false,
-            permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto"
+            permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto",
+            model: nil,
+            effort: nil
         )
-    }
-
-    private func setPrimaryAgent(_ agent: AgyAgentCLI) {
-        var next = wsConfig
-        next.primary_agent = agent.id
-        if let idx = next.agents.firstIndex(where: { $0.id.lowercased() == agent.id.lowercased() }) {
-            next.agents[idx].enabled = true
-        } else {
-            next.agents.append(BotAgentBinding(
-                id: agent.id,
-                enabled: true,
-                permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto"
-            ))
-        }
-        onSave(next)
     }
 
     private func setAgentEnabled(_ agent: AgyAgentCLI, enabled: Bool) {
@@ -889,13 +964,10 @@ struct BotControlAgentSection: View {
             next.agents.append(BotAgentBinding(
                 id: agent.id,
                 enabled: enabled,
-                permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto"
+                permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto",
+                model: nil,
+                effort: nil
             ))
-        }
-        if enabled && (next.primary_agent?.isEmpty ?? true) {
-            next.primary_agent = agent.id
-        } else if !enabled && next.primary_agent?.lowercased() == agent.id.lowercased() {
-            next.primary_agent = next.agents.first(where: \.enabled)?.id
         }
         onSave(next)
     }
@@ -905,9 +977,139 @@ struct BotControlAgentSection: View {
         if let idx = next.agents.firstIndex(where: { $0.id.lowercased() == agent.id.lowercased() }) {
             next.agents[idx].permission = permission
         } else {
-            next.agents.append(BotAgentBinding(id: agent.id, enabled: true, permission: permission))
+            next.agents.append(BotAgentBinding(id: agent.id, enabled: true, permission: permission, model: nil, effort: nil))
         }
         onSave(next)
+    }
+
+    private func setAgentModel(_ agent: AgyAgentCLI, model: String) {
+        var next = wsConfig
+        let clean = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let val = (clean.isEmpty || clean.lowercased() == "default") ? nil : clean
+        if let idx = next.agents.firstIndex(where: { $0.id.lowercased() == agent.id.lowercased() }) {
+            next.agents[idx].model = val
+        } else {
+            next.agents.append(BotAgentBinding(
+                id: agent.id,
+                enabled: true,
+                permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto",
+                model: val,
+                effort: nil
+            ))
+        }
+        onSave(next)
+    }
+
+    private func setAgentEffort(_ agent: AgyAgentCLI, effort: String) {
+        var next = wsConfig
+        let clean = effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let val = (clean.isEmpty || clean == "default") ? nil : clean
+        if let idx = next.agents.firstIndex(where: { $0.id.lowercased() == agent.id.lowercased() }) {
+            next.agents[idx].effort = val
+        } else {
+            next.agents.append(BotAgentBinding(
+                id: agent.id,
+                enabled: true,
+                permission: agent.default_mode ?? agent.modes?.first?.id ?? "auto",
+                model: nil,
+                effort: val
+            ))
+        }
+        onSave(next)
+    }
+
+    private func modelOptions(for agent: AgyAgentCLI, current: String) -> [AgyModelOption] {
+        var list: [AgyModelOption] = [AgyModelOption(id: "", name: "默认模型")]
+        var seen = Set<String>([""])
+        for m in agent.models ?? [] {
+            let cid = m.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if cid.isEmpty || cid.lowercased() == "default" { continue }
+            if seen.insert(cid).inserted {
+                list.append(AgyModelOption(id: cid, name: m.name.isEmpty ? cid : m.name))
+            }
+        }
+        let cur = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cur.isEmpty && cur.lowercased() != "default" && !seen.contains(cur) {
+            list.append(AgyModelOption(id: cur, name: cur))
+        }
+        return list
+    }
+
+    @ViewBuilder
+    private func agentModelControl(agent: AgyAgentCLI, current: String) -> some View {
+        let cur = current.lowercased() == "default" ? "" : current
+        let opts = modelOptions(for: agent, current: cur)
+        let label = opts.first(where: { $0.id == cur })?.name ?? (cur.isEmpty ? "默认模型" : cur)
+        Menu {
+            ForEach(opts) { opt in
+                Button {
+                    setAgentModel(agent, model: opt.id)
+                } label: {
+                    if cur == opt.id {
+                        Label(opt.name, systemImage: "checkmark")
+                    } else {
+                        Text(opt.name)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(label)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.fg2)
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(Theme.fg4)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help("选择 \(agent.name) 默认模型")
+    }
+
+    @ViewBuilder
+    private func agentEffortControl(agent: AgyAgentCLI, current: String) -> some View {
+        let cur = current.lowercased() == "default" ? "" : current.lowercased()
+        let efforts = [""] + (agent.efforts ?? [])
+        Menu {
+            ForEach(efforts, id: \.self) { eff in
+                Button {
+                    setAgentEffort(agent, effort: eff)
+                } label: {
+                    if cur == eff {
+                        Label(Self.effortDisplayLabel(eff), systemImage: "checkmark")
+                    } else {
+                        Text(Self.effortDisplayLabel(eff))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(Self.shortEffortLabel(cur))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.fg2)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(Theme.fg4)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("选择 \(agent.name) 思考力度")
     }
 
     @ViewBuilder
@@ -964,6 +1166,30 @@ struct BotControlAgentSection: View {
         case "on-request", "default": return "Ask"
         case "plan": return "Plan"
         case "auto": return "Auto"
+        default: return raw
+        }
+    }
+
+    static func effortDisplayLabel(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "", "default": return "默认力度"
+        case "low": return "低 (low)"
+        case "medium": return "中 (medium)"
+        case "high": return "高 (high)"
+        case "xhigh": return "超高 (xhigh)"
+        case "max": return "最大 (max)"
+        default: return raw
+        }
+    }
+
+    static func shortEffortLabel(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "", "default": return "默认力度"
+        case "low": return "Low"
+        case "medium": return "Med"
+        case "high": return "High"
+        case "xhigh": return "XHigh"
+        case "max": return "Max"
         default: return raw
         }
     }

@@ -251,22 +251,22 @@ func TestBuildCLICommandArgsForSpecialists(t *testing.T) {
 	ctx := context.Background()
 	schema := `{"type":"object"}`
 
-	agyPlan := buildCLICommandArgs(ctx, "/usr/bin/agy", "agy", "plan", schema, "hello")
-	if !slices.Contains(agyPlan.Args, "--mode") || !slices.Contains(agyPlan.Args, "plan") || !slices.Contains(agyPlan.Args, "--json-schema") {
+	agyPlan := buildCLICommandArgs(ctx, "/usr/bin/agy", "agy", "plan", "gemini-4-neon-high", "high", schema, "hello")
+	if !slices.Contains(agyPlan.Args, "--mode") || !slices.Contains(agyPlan.Args, "plan") || !slices.Contains(agyPlan.Args, "--model") || !slices.Contains(agyPlan.Args, "--effort") || !slices.Contains(agyPlan.Args, "--json-schema") {
 		t.Fatalf("unexpected agy plan args: %v", agyPlan.Args)
 	}
-	agyAuto := buildCLICommandArgs(ctx, "/usr/bin/agy", "agy", "auto", "", "hello")
+	agyAuto := buildCLICommandArgs(ctx, "/usr/bin/agy", "agy", "auto", "", "", "", "hello")
 	if !slices.Contains(agyAuto.Args, "--dangerously-skip-permissions") {
 		t.Fatalf("unexpected agy auto args: %v", agyAuto.Args)
 	}
 
-	grokPlan := buildCLICommandArgs(ctx, "/usr/bin/grok", "grok", "plan", schema, "review diff")
-	if !slices.Contains(grokPlan.Args, "--permission-mode") || !slices.Contains(grokPlan.Args, "plan") || !slices.Contains(grokPlan.Args, "--json-schema") {
+	grokPlan := buildCLICommandArgs(ctx, "/usr/bin/grok", "grok", "plan", "grok-4.6", "high", schema, "review diff")
+	if !slices.Contains(grokPlan.Args, "--permission-mode") || !slices.Contains(grokPlan.Args, "plan") || !slices.Contains(grokPlan.Args, "--reasoning-effort") || !slices.Contains(grokPlan.Args, "--json-schema") {
 		t.Fatalf("unexpected grok plan args: %v", grokPlan.Args)
 	}
 
-	claudeAuto := buildCLICommandArgs(ctx, "/usr/bin/claude", "claude", "auto", schema, "build ui")
-	if !slices.Contains(claudeAuto.Args, "--dangerously-skip-permissions") || !slices.Contains(claudeAuto.Args, "--json-schema") {
+	claudeAuto := buildCLICommandArgs(ctx, "/usr/bin/claude", "claude", "auto", "opus", "high", schema, "build ui")
+	if !slices.Contains(claudeAuto.Args, "--dangerously-skip-permissions") || !slices.Contains(claudeAuto.Args, "--model") || !slices.Contains(claudeAuto.Args, "--effort") || !slices.Contains(claudeAuto.Args, "--json-schema") {
 		t.Fatalf("unexpected claude auto args: %v", claudeAuto.Args)
 	}
 }
