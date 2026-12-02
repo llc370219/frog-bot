@@ -6,35 +6,20 @@ import (
 	"strings"
 )
 
-// 16x10 像素青蛙（每两行合成一行 Unicode 半块字符，共 5 行，风格对齐 agy 终端方块徽标）
+// 26x8 极简瑞士块体英文字标 FROG▪（每两行合成一行 Unicode 半块字符，共 4 行）
 // 颜色代号：
 //   . 透明
-//   G 翠绿主体 (256-color 77)
-//   D 深绿轮廓/微笑/脚掌 (256-color 28)
-//   L 浅绿肚皮 (256-color 157)
-//   W 眼白 (256-color 231)
-//   K 瞳孔 (256-color 233)
-//   P 腮红 (256-color 211)
+//   W 字母主体（自适应终端默认前景色加粗，深色/浅色终端均协调）
+//   C 右下角终端方块光标（柔和灰阶 256-color 244）
 var frogPixelArt = []string{
-	"..GGGG....GGGG..",
-	".GWWWWGGGGWWWWG.",
-	".GWKKWGGGGWKKWG.",
-	".GWWWWGGGGWWWWG.",
-	"GGGGGGGGGGGGGGGG",
-	"GGPGGGGGGGGGGPGG",
-	"GGGDDDDDDDDDDGGG",
-	".GGLLLLLLLLLLGG.",
-	"..GGGGLLLLGGGG..",
-	".DDD........DDD.",
-}
-
-var frogPalette256 = map[byte]int{
-	'G': 77,
-	'D': 28,
-	'L': 157,
-	'W': 231,
-	'K': 233,
-	'P': 211,
+	"WWWWW.WWWW...WWW...WWWW...",
+	"WWWWW.WWWWW.WWWWW.WWWWW...",
+	"WW....WW.WW.WW.WW.WW......",
+	"WWWW..WWWWW.WW.WW.WW......",
+	"WWWW..WWWW..WW.WW.WW.WW...",
+	"WW....WW.WW.WW.WW.WW.WW...",
+	"WW....WW.WW.WWWWW.WWWWW.CC",
+	"WW....WW.WW..WWW...WWWW.CC",
 }
 
 func useANSIColor() bool {
@@ -44,7 +29,24 @@ func useANSIColor() bool {
 	return isTerminal(os.Stdout)
 }
 
-// renderFrogLogoLines 将像素青蛙渲染为 5 行终端半块方块画。
+func frogCellANSI(ch byte, isBg bool) (string, bool) {
+	switch ch {
+	case 'W':
+		if isBg {
+			return "49", true
+		}
+		return "1;39", true
+	case 'C':
+		if isBg {
+			return "48;5;244", true
+		}
+		return "0;38;5;244", true
+	default:
+		return "", false
+	}
+}
+
+// renderFrogLogoLines 将极简英文字标 FROG▪ 渲染为 4 行终端半块方块画。
 func renderFrogLogoLines(color bool) []string {
 	rows := len(frogPixelArt)
 	cols := len(frogPixelArt[0])
@@ -60,12 +62,8 @@ func renderFrogLogoLines(color bool) []string {
 			}
 
 			if !color {
-				// 无色终端保留瞳孔与微笑挖空轮廓，保证清晰辨识
-				tOn := top != '.' && top != 'K' && top != 'D'
-				bOn := bot != '.' && bot != 'K' && bot != 'D'
-				if y == rows-2 {
-					bOn = bot != '.'
-				}
+				tOn := top != '.'
+				bOn := bot != '.'
 				switch {
 				case tOn && bOn:
 					b.WriteString("█")
@@ -79,19 +77,20 @@ func renderFrogLogoLines(color bool) []string {
 				continue
 			}
 
-			tc, tHas := frogPalette256[top]
-			bc, bHas := frogPalette256[bot]
+			tfg, tHas := frogCellANSI(top, false)
+			bfg, bHas := frogCellANSI(bot, false)
 			switch {
 			case !tHas && !bHas:
 				b.WriteString("\x1b[0m ")
 			case tHas && !bHas:
-				fmt.Fprintf(&b, "\x1b[0;38;5;%dm▀", tc)
+				fmt.Fprintf(&b, "\x1b[0;%sm▀", tfg)
 			case !tHas && bHas:
-				fmt.Fprintf(&b, "\x1b[0;38;5;%dm▄", bc)
-			case tc == bc:
-				fmt.Fprintf(&b, "\x1b[0;38;5;%dm█", tc)
+				fmt.Fprintf(&b, "\x1b[0;%sm▄", bfg)
+			case top == bot:
+				fmt.Fprintf(&b, "\x1b[0;%sm█", tfg)
 			default:
-				fmt.Fprintf(&b, "\x1b[38;5;%d;48;5;%dm▀", tc, bc)
+				bbg, _ := frogCellANSI(bot, true)
+				fmt.Fprintf(&b, "\x1b[0;%s;%sm▀", tfg, bbg)
 			}
 		}
 		if color {
@@ -102,14 +101,14 @@ func renderFrogLogoLines(color bool) []string {
 	return out
 }
 
-// renderFrogBanner 把 5 行方块青蛙画在左侧，右侧并排展示状态或标题文本。
+// renderFrogBanner 把 4 行 FROG▪ 字母徽标画在左侧，右侧并排展示状态或标题文本。
 func renderFrogBanner(infoLines []string, color bool) string {
 	logo := renderFrogLogoLines(color)
 	n := len(logo)
 	if len(infoLines) > n {
 		n = len(infoLines)
 	}
-	const padEmpty = "                " // 16 列占位
+	padEmpty := strings.Repeat(" ", len(frogPixelArt[0]))
 	var b strings.Builder
 	for i := 0; i < n; i++ {
 		left := padEmpty
