@@ -200,7 +200,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.13;
+				MARKETING_VERSION = 0.1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.llc370219.frog.ios;
 				PRODUCT_NAME = frog;
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -273,7 +273,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.13;
+				MARKETING_VERSION = 0.1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.llc370219.frog.ios;
 				PRODUCT_NAME = frog;
 				SWIFT_EMIT_LOC_STRINGS = NO;

@@ -11,13 +11,13 @@
   <a href="https://t.me/+pKQYEaxzidU4ZjZh">Telegram 群</a>
 </p>
 
-**frog 是一个装在你自己服务器或本机上的 AI 助理平台。** 你可以通过 macOS、Android 或 iOS 原生客户端同时使用多个 AI 助理。它们平时陪你对话，需要动手时就在后台读写文件、执行命令、按计划定时干活。模型方面，既能接任意 OpenAI 兼容模型，也能直接用你已有的 ChatGPT、Claude 等订阅。所有危险操作都要你亲手批准，密钥加密保存，模型永远看不到明文，数据全部留在你自己的机器上。
+**frog 是一个装在你自己服务器或本机上的 AI 助理平台。** 你可以通过 macOS 或 iOS / iPadOS 原生客户端同时使用多个 AI 助理。它们平时陪你对话，需要动手时就在后台读写文件、执行命令、按计划定时干活。模型方面，既能接任意 OpenAI 兼容模型，也能通过 CLI 大脑模式直接驱动宿主机上的 Claude、Codex、Antigravity 等官方 CLI。所有危险操作都要你亲手批准，密钥加密保存，模型永远看不到明文，数据全部留在你自己的机器上。
 
 ## 项目介绍
 
 每个 Bot 分两层：**聊天层**用快模型和你交流、派活、汇报；**后台执行器**负责读写文件、执行命令，可以用内置 Agent（任意 OpenAI 兼容 API），也可以交给 Pi（用同一套 API 渠道，经本机网关转发，Pi 拿不到真实 Key）。Codex CLI、Claude Code 等暂不支持。
 
-最多可以建 32 个 Bot，每个 Bot 的对话、任务、记忆、密钥、定时计划和工作区都相互独立。
+最多可以建 32 个 Bot，每个 Bot 的对话、任务、核心记忆、专属资料库、目标与规划、密钥、定时计划和工作区都相互独立。
 
 ## 架构逻辑
 
@@ -44,7 +44,7 @@
 | | 是什么 | 运行在哪 |
 |---|---|---|
 | **服务端** | `frogbot` / `frog` 本体：Bot、模型调用、Agent 执行、Coding 工作台与数据都在这里 | Linux 服务器、macOS 或 Windows 宿主机（x86_64 / arm64） |
-| **客户端** | macOS（14+）、Android（8.0+）、iOS / iPadOS（18+） | 你的电脑和手机 |
+| **客户端** | macOS（14+）、iOS / iPadOS（18+） | 你的 Mac、iPhone 和 iPad |
 
 模型 Key 和 CLI 登录只保存在服务端，客户端只保存 7 天有效的登录会话或配对后的 E2EE 加密凭证。
 
@@ -62,12 +62,11 @@ curl -fsSL https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/ins
 **2. 连接客户端**：运行 `frog pair` 在终端打印配对二维码，用原生客户端扫码接入；或在客户端添加服务器时填写地址和账号。
 
 - **macOS** 解压后将 `frog.app` 拖到「应用程序」，源码位于 [clients/macos](clients/macos/README.md)。[下载 frog-macos.zip](https://github.com/llc370219/frog-bot/releases/latest/download/frog-macos.zip)
-- **Android** 在手机上打开 APK 安装，源码位于 [clients/android](clients/android/README.md)。[下载 frog-android.apk](https://github.com/llc370219/frog-bot/releases/latest/download/frog-android.apk)
 - **iOS / iPadOS** 用 Xcode 打开 `clients/ios/frog.xcodeproj` 签名安装到自己的设备上，见 [clients/ios/README.md](clients/ios/README.md)。
 
-**3. 配置模型**：连接后在客户端「设置 → API 渠道」填写接口地址和 Key（整台设备只配一次），再到「设置 → 模型与 Agent」为每个 Bot 选择模型，或在 Coding 工作台直接使用宿主机已安装的官方 CLI。
+**3. 配置模型**：连接后在客户端「设置 → API 渠道」填写接口地址和 Key（整台设备只配一次），再到「设置 → 模型与 Agent」为每个 Bot 选择模型，或切换 CLI 大脑模式直接使用宿主机已安装的官方 CLI。
 
-原生客户端都会检查 GitHub 正式版更新。macOS 通过 Sparkle 自动更新；Android 由系统安装界面确认安装；iOS 提示新版本后使用 Xcode 重新安装。
+原生客户端都会检查 GitHub 正式版更新。macOS 通过 Sparkle 自动更新；iOS 提示新版本后使用 Xcode 重新安装。
 
 ## 许可证
 
