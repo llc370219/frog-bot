@@ -680,7 +680,7 @@ private struct MacProjectListCard: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .help("管理关联到此项目的 Bot（也会同步到下方关系网）")
+                    .help("管理关联到此项目的 Bot")
                     .popover(isPresented: $showBotLinksPopover, arrowEdge: .leading) {
                         ProjectLinkedBotsPopover(workspace: workspace, project: project)
                     }

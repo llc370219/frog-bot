@@ -237,7 +237,7 @@ struct CollapsedSidebarLeadingChrome: View {
     }
 }
 
-// MARK: - 首页三栏主视图（左：iOS Bot/Coding 侧栏 | 中：主工作区 | 右上：日程或文件树/项目 | 右下：Obsidian 关系网图）
+// MARK: - 首页三栏主视图（左：Bot/Coding 侧栏 | 中：主工作区 | 右：Bot 模式为「日程/连接器 + 目标与规划」，Coding 模式全高展示「文件树/项目列表」）
 
 @MainActor
 struct RootView: View {
@@ -259,10 +259,6 @@ struct RootView: View {
         .ignoresSafeArea(.container, edges: .top)
         .sheet(item: $model.sheet) { sheet in
             sheetView(sheet)
-        }
-        .sheet(isPresented: $model.graphExpanded) {
-            ExpandedGraphSheet()
-                .environment(model)
         }
         .onChange(of: model.totalUnread) { updateBadge() }
         .onChange(of: dockBadge) { updateBadge() }
@@ -388,35 +384,36 @@ struct RootView: View {
     }
 }
 
-// MARK: - 右侧检查栏容器（上半区随模式切换日程 / 文件树与项目，下半区常驻 Obsidian 链路关系网图）
+// MARK: - 右侧检查栏容器（Coding 模式全高展示文件树与项目；Bot 模式上半区为日程 / 连接器，下半区常驻目标与规划）
 
 @MainActor
 private struct RightInspectorColumn: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("mac.layout.graphRatio") private var graphRatio: Double = 0.43
+    @AppStorage("mac.layout.goalsRatio") private var goalsRatio: Double = 0.36
 
     var body: some View {
-        GeometryReader { geo in
-            let totalH = max(360, geo.size.height)
-            let graphH = max(200, min(totalH - 220, totalH * CGFloat(graphRatio)))
-            let topH = max(180, totalH - graphH - 1)
+        Group {
+            if model.workspaceMode == .coding {
+                RightCodingPanel(server: model.activeServer)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GeometryReader { geo in
+                    let totalH = max(360, geo.size.height)
+                    let bottomH = max(170, min(totalH - 200, totalH * CGFloat(goalsRatio)))
+                    let topH = max(180, totalH - bottomH - 1)
 
-            VStack(spacing: 0) {
-                Group {
-                    if model.workspaceMode == .coding {
-                        RightCodingPanel(server: model.activeServer)
-                    } else {
+                    VStack(spacing: 0) {
                         RightBotInspectorPanel(server: model.activeServer)
+                            .frame(height: topH)
+                            .clipped()
+
+                        HorizontalSplitHandle(ratio: $goalsRatio, totalHeight: totalH)
+
+                        RightBotGoalsPanel()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
                     }
                 }
-                .frame(height: topH)
-                .clipped()
-
-                HorizontalSplitHandle(ratio: $graphRatio, totalHeight: totalH)
-
-                ObsidianGraphView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
             }
         }
         .background(Theme.inspectorCanvas)

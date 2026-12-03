@@ -3,7 +3,7 @@ import Observation
 
 /// 单台 frog 主机的 macOS 工作台数据层：
 /// 统一托管日程（Bot 自动化 + 个人日历）、Bot 工作区关联（项目 / Agent / Bot 互联）、
-/// 用量额度以及项目目录树缓存，为右侧栏与 Obsidian 风格关系图谱提供实时数据。
+/// 用量额度以及项目目录树缓存，为右侧检查栏提供实时数据。
 @MainActor
 @Observable
 final class MacHostWorkspaceStore {

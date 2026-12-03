@@ -76,7 +76,7 @@ struct BotAgentControlButton: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("Bot 设置、目标与可用 Agent")
+        .help("Bot 设置与可用 Agent")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             BotAgentControlPopover(session: session, isPresented: $open)
                 .environment(model)
@@ -101,7 +101,7 @@ struct BotAgentControlButton: View {
     }
 }
 
-// MARK: - Bot 右上控制面板（Bot 设置 / 目标与规划 / 可用 Agent / Bot 互联）
+// MARK: - Bot 右上控制面板（Bot 设置 / 可用 Agent / Bot 互联）
 
 @MainActor
 struct BotAgentControlPopover: View {
@@ -111,9 +111,6 @@ struct BotAgentControlPopover: View {
 
     @State private var wsConfig: BotWorkspaceConfig = .default
     @State private var apiSettings: APISettings?
-    @State private var focusText = ""
-    @State private var focusOriginal = ""
-    @State private var savingFocus = false
     @State private var savingBrain = false
     @State private var loading = false
     @State private var error: String?
@@ -169,8 +166,8 @@ struct BotAgentControlPopover: View {
                         .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
 
-                    // 0. Bot 设置 & 目标与规划
-                    chatBrainAndFocusSection
+                    // 0. Bot 设置
+                    chatBrainSection
 
                     // 1. 可用 Agent（仅展示已安装 CLI + Coding 样式模型与思考强度选择）
                     BotControlAgentSection(
@@ -233,7 +230,25 @@ struct BotAgentControlPopover: View {
         .background(Theme.s1)
     }
 
-    // MARK: Bot 设置 & 目标与规划
+    // MARK: Bot 设置
+
+    private struct APIModelChoice: Identifiable {
+        let channelID: String
+        let channelName: String
+        let model: String
+        var id: String { "\(channelID)|\(model)" }
+    }
+
+    private var apiModelChoices: [APIModelChoice] {
+        guard let st = apiSettings else { return [] }
+        var list: [APIModelChoice] = []
+        for ch in st.channels where ch.enabled {
+            for m in ch.visibleModels {
+                list.append(APIModelChoice(channelID: ch.id, channelName: ch.name, model: m))
+            }
+        }
+        return list
+    }
 
     private var installedBrainCLIs: [AgyAgentCLI] {
         let supported = Set(["agy", "claude"])
@@ -242,7 +257,7 @@ struct BotAgentControlPopover: View {
         }
     }
 
-    private var chatBrainAndFocusSection: some View {
+    private var chatBrainSection: some View {
         let isCLI = apiSettings?.isCLIBrain ?? (session.info?.chat_engine == "cli")
         let cliID = apiSettings?.brainCLIID ?? (session.info?.chat_cli ?? "agy")
         let cliModel: String = {
@@ -261,175 +276,214 @@ struct BotAgentControlPopover: View {
             modelID: cliModel,
             effortRaw: cliEffort
         )
-        let focusCount = focusText.trimmingCharacters(in: .whitespacesAndNewlines).count
-        let focusDirty = focusText.trimmingCharacters(in: .whitespacesAndNewlines) != focusOriginal.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiChoices = apiModelChoices
+        let currentChannel = apiSettings?.chatChannelID ?? ""
+        let currentModel: String = {
+            let fromSettings = apiSettings?.chatModel ?? ""
+            if !fromSettings.isEmpty { return fromSettings }
+            return session.info?.chat_model ?? ""
+        }()
 
-        return VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Bot 设置")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Theme.fg3)
-                    Spacer()
-                    if savingBrain {
-                        ProgressView().controlSize(.mini)
-                    }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Bot 设置")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Theme.fg3)
+                Spacer()
+                if savingBrain {
+                    ProgressView().controlSize(.mini)
                 }
-                .padding(.horizontal, 2)
+            }
+            .padding(.horizontal, 2)
 
-                VStack(spacing: 8) {
-                    Picker("", selection: Binding(
-                        get: { isCLI ? "cli" : "api" },
-                        set: { mode in
-                            let targetCLI = installedCLIs.first?.id ?? cliID
-                            switchChatEngine(
-                                mode: mode,
-                                cli: mode == "cli"
-                                    ? (installedCLIs.contains(where: { $0.id.lowercased() == cliID.lowercased() }) ? cliID : targetCLI)
-                                    : cliID
-                            )
-                        }
-                    )) {
-                        Text("API").tag("api")
-                        Text("CLI").tag("cli")
+            VStack(spacing: 8) {
+                Picker("", selection: Binding(
+                    get: { isCLI ? "cli" : "api" },
+                    set: { mode in
+                        let targetCLI = installedCLIs.first?.id ?? cliID
+                        switchChatEngine(
+                            mode: mode,
+                            cli: mode == "cli"
+                                ? (installedCLIs.contains(where: { $0.id.lowercased() == cliID.lowercased() }) ? cliID : targetCLI)
+                                : cliID
+                        )
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .disabled(savingBrain)
+                )) {
+                    Text("API").tag("api")
+                    Text("CLI").tag("cli")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(savingBrain)
 
-                    if isCLI {
-                        if installedCLIs.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "terminal")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(Theme.fg4)
-                                Text("主机未检测到可用 CLI")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(Theme.fg3)
-                                Spacer()
-                            }
-                            .padding(.vertical, 2)
-                        } else {
-                            HStack(spacing: 6) {
-                                ForEach(installedCLIs) { item in
-                                    let active = cliID.lowercased() == item.id.lowercased()
-                                    Button {
-                                        switchChatEngine(mode: "cli", cli: item.id, model: "", effort: "")
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            AgentIcon(id: item.id, size: 13)
-                                            Text(item.name)
-                                                .font(.system(size: 11.5, weight: active ? .semibold : .regular))
-                                        }
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 5)
-                                        .background(active ? Theme.segmentActive : Theme.s3.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(active ? Theme.accent.opacity(0.6) : Theme.line, lineWidth: 0.6))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(savingBrain)
-                                }
+                if isCLI {
+                    if installedCLIs.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Theme.fg4)
+                            Text("主机未检测到可用 CLI")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Theme.fg3)
+                            Spacer()
+                        }
+                        .padding(.vertical, 2)
+                    } else {
+                        HStack(spacing: 6) {
+                            ForEach(installedCLIs) { item in
+                                let active = cliID.lowercased() == item.id.lowercased()
                                 Button {
-                                    resetBrainNow()
+                                    switchChatEngine(mode: "cli", cli: item.id, model: "", effort: "")
                                 } label: {
-                                    Image(systemName: "arrow.counterclockwise")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .frame(width: 26, height: 26)
-                                        .background(Theme.s3.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    HStack(spacing: 5) {
+                                        AgentIcon(id: item.id, size: 13)
+                                        Text(item.name)
+                                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .background(active ? Theme.segmentActive : Theme.s3.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(active ? Theme.accent.opacity(0.6) : Theme.line, lineWidth: 0.6))
                                 }
                                 .buttonStyle(.plain)
-                                .help("重置会话")
                                 .disabled(savingBrain)
                             }
-
                             Button {
-                                showingBrainModelPicker = true
+                                resetBrainNow()
                             } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "cpu")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(Theme.fg3)
-                                    MacModelSummaryPill(modelName: summary.modelName, effort: summary.effort)
-                                    Spacer(minLength: 4)
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundStyle(Theme.fg4)
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5.5)
-                                .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
-                                .contentShape(Rectangle())
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .frame(width: 26, height: 26)
+                                    .background(Theme.s3.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                             }
                             .buttonStyle(.plain)
+                            .help("重置会话")
                             .disabled(savingBrain)
-                            .popover(isPresented: $showingBrainModelPicker, arrowEdge: .trailing) {
-                                let targetCLI = activeCLI?.id ?? cliID
-                                MacCodingModelPickerPopover(
-                                    agentID: targetCLI,
-                                    agentName: activeCLI?.name ?? CodingAgentMeta.displayName(targetCLI),
-                                    models: activeCLI?.models ?? [],
-                                    currentModelID: cliModel,
-                                    currentEffort: CodingEffortLevel.from(cliEffort),
-                                    allowDefault: true
-                                ) { modelID, effort in
-                                    switchChatEngine(
-                                        mode: "cli",
-                                        cli: targetCLI,
-                                        model: modelID ?? "",
-                                        effort: effort?.rawValue ?? ""
-                                    )
-                                }
+                        }
+
+                        Button {
+                            showingBrainModelPicker = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "cpu")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(Theme.fg3)
+                                MacModelSummaryPill(modelName: summary.modelName, effort: summary.effort)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(Theme.fg4)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5.5)
+                            .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(savingBrain)
+                        .popover(isPresented: $showingBrainModelPicker, arrowEdge: .trailing) {
+                            let targetCLI = activeCLI?.id ?? cliID
+                            MacCodingModelPickerPopover(
+                                agentID: targetCLI,
+                                agentName: activeCLI?.name ?? CodingAgentMeta.displayName(targetCLI),
+                                models: activeCLI?.models ?? [],
+                                currentModelID: cliModel,
+                                currentEffort: CodingEffortLevel.from(cliEffort),
+                                allowDefault: true
+                            ) { modelID, effort in
+                                switchChatEngine(
+                                    mode: "cli",
+                                    cli: targetCLI,
+                                    model: modelID ?? "",
+                                    effort: effort?.rawValue ?? ""
+                                )
                             }
                         }
                     }
-                }
-                .padding(10)
-                .background(Theme.s2.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("目标与规划")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Theme.fg3)
-                    Spacer()
-                    Text("\(focusCount)/600")
-                        .font(.system(size: 10.5).monospacedDigit())
-                        .foregroundStyle(focusCount > 600 ? Theme.danger : Theme.fg4)
-                }
-                .padding(.horizontal, 2)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    TextEditor(text: $focusText)
-                        .font(.system(size: 11.5))
-                        .scrollContentBackground(.hidden)
-                        .frame(height: 68)
-                        .padding(6)
-                        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
-
+                } else if apiChoices.isEmpty {
                     HStack(spacing: 6) {
-                        Text("Bot 会维护这里的目标与规划清单，你随时可改")
-                            .font(.system(size: 10))
-                            .foregroundStyle(Theme.fg4)
+                        Text(currentModel.isEmpty ? "未配置 API 渠道模型" : currentModel)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.fg3)
                             .lineLimit(1)
-                        Spacer()
-                        if !focusOriginal.isEmpty {
-                            Button("清空") { saveFocusNow(clear: true) }
-                                .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
-                                .disabled(savingFocus)
+                        Spacer(minLength: 4)
+                        Button("配置…") {
+                            isPresented = false
+                            model.sheet = .editBot(session.ref)
                         }
-                        Button(savingFocus ? "保存中…" : "保存") { saveFocusNow(clear: false) }
-                            .buttonStyle(PillButtonStyle(kind: .primary, compact: true))
-                            .disabled(savingFocus || !focusDirty || focusCount > 600)
+                        .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
                     }
+                    .padding(.vertical, 2)
+                } else {
+                    Menu {
+                        if let st = apiSettings {
+                            ForEach(st.channels.filter(\.enabled)) { ch in
+                                Section(ch.name) {
+                                    ForEach(ch.visibleModels, id: \.self) { m in
+                                        let active = (ch.id == currentChannel && m == currentModel)
+                                            || (currentChannel.isEmpty && m == currentModel)
+                                        Button {
+                                            pickAPIModel(channel: ch.id, model: m)
+                                        } label: {
+                                            if active {
+                                                Label(m, systemImage: "checkmark")
+                                            } else {
+                                                Text(m)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("编辑 Bot 和任务模型…") {
+                            isPresented = false
+                            model.sheet = .editBot(session.ref)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Theme.fg3)
+                            Text(currentModel.isEmpty ? "选择 API 模型" : currentModel)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Theme.fg)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(Theme.fg4)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
+                        .background(Theme.canvas.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.5))
+                        .contentShape(Rectangle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .disabled(savingBrain)
                 }
-                .padding(10)
-                .background(Theme.s2.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
             }
+            .padding(10)
+            .background(Theme.s2.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+        }
+    }
+
+    private func pickAPIModel(channel: String, model: String) {
+        savingBrain = true
+        error = nil
+        Task {
+            do {
+                try await session.setChatModel(channel: channel, model: model)
+                apiSettings = try await session.loadSettings()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            savingBrain = false
         }
     }
 
@@ -474,22 +528,6 @@ struct BotAgentControlPopover: View {
                 self.error = error.localizedDescription
             }
             savingBrain = false
-        }
-    }
-
-    private func saveFocusNow(clear: Bool) {
-        savingFocus = true
-        error = nil
-        let next = clear ? "" : focusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
-            do {
-                let res = try await session.saveFocus(next, action: clear ? "clear" : "set")
-                focusText = res.content
-                focusOriginal = res.content
-            } catch {
-                self.error = error.localizedDescription
-            }
-            savingFocus = false
         }
     }
 
@@ -589,7 +627,6 @@ struct BotAgentControlPopover: View {
             await workspace.agy.refreshStatus()
         }
         async let settingsTask: APISettings? = try? await session.loadSettings()
-        async let memTask: BotMemoryView? = try? await session.loadMemory()
         await session.loadWorkspaceConfig()
         if session.isLocalDevice {
             await workspace.refreshWorkspaceConfigs()
@@ -600,12 +637,8 @@ struct BotAgentControlPopover: View {
             guard rev == editRevision else { return }
             wsConfig = session.workspaceConfig
         }
-        let (st, mv) = await (settingsTask, memTask)
-        if let st { apiSettings = st }
-        if let mv {
-            let fc = mv.focus?.content ?? ""
-            focusText = fc
-            focusOriginal = fc
+        if let st = await settingsTask {
+            apiSettings = st
         }
     }
 

@@ -56,7 +56,7 @@ enum RightCodingTab: String, CaseIterable, Equatable {
 
 enum RightBotTab: String, CaseIterable, Equatable {
     case schedule = "日程"
-    case projects = "项目"
+    case connectors = "连接器"
 }
 
 enum NavHistoryEntry: Equatable {
@@ -182,7 +182,6 @@ final class AppModel {
     var rightBotTab: RightBotTab = .schedule
     var leftSidebarVisible = true
     var rightSidebarVisible = true
-    var graphExpanded = false
 
     private var navHistory: [NavHistoryEntry] = []
     private var navCursor: Int = -1

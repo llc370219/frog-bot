@@ -69,8 +69,6 @@ struct ChatView: View {
 
                 Spacer(minLength: 8)
 
-                ModelMenu(session: session)
-
                 BotAgentControlButton(session: session)
 
                 if session.busy {
@@ -314,107 +312,6 @@ struct ChatView: View {
                 guard let url, url.isFileURL else { return }
                 Task { @MainActor in session.attach([url]) }
             }
-        }
-    }
-}
-
-/// 标题旁边的模型按钮：给这个 Bot 单独选聊天模型（渠道整台设备共用，模型每个 Bot 各自选）。
-@MainActor
-struct ModelMenu: View {
-    @Environment(AppModel.self) private var model
-    let session: BotSession
-
-    @State private var settings: APISettings?
-    @State private var saving = false
-
-    private var current: String {
-        let m = session.info?.chat_model ?? settings?.chatModel ?? ""
-        return m.isEmpty ? "未选模型" : m
-    }
-
-    var body: some View {
-        Menu {
-            if let settings {
-                let channels = settings.channels.filter(\.enabled)
-                if channels.isEmpty {
-                    Text("还没有可用的 API 渠道")
-                } else {
-                    ForEach(channels) { ch in
-                        Section(ch.name) {
-                            ForEach(ch.visibleModels, id: \.self) { m in
-                                Toggle(isOn: Binding(
-                                    get: { settings.chatChannelID == ch.id && settings.chatModel == m },
-                                    set: { _ in pick(ch.id, m) })) {
-                                    Text(m)
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Text("正在读取模型…")
-            }
-            Divider()
-            Button("编辑 Bot 和任务模型…") { model.sheet = .editBot(session.ref) }
-        } label: {
-            HStack(spacing: 5) {
-                if saving {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Theme.fg3)
-                }
-                Text(current)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Theme.fg2)
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(Theme.fg4)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(Theme.segmentTrack, in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [Theme.segmentActiveBorder.opacity(0.65), Theme.line],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.6
-                    )
-            )
-            .contentShape(Capsule())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("选择这个 Bot 的聊天模型")
-        .task(id: session.ref) { await load() }
-        .onChange(of: session.info?.chat_model) { Task { await load() } }
-    }
-
-    private func load() async {
-        settings = try? await session.loadSettings()
-    }
-
-    private func pick(_ channel: String, _ m: String) {
-        saving = true
-        Task {
-            do {
-                try await session.setChatModel(channel: channel, model: m)
-                await load()
-            } catch {
-                let alert = NSAlert()
-                alert.messageText = "换模型失败"
-                alert.informativeText = error.localizedDescription
-                alert.runModal()
-            }
-            saving = false
         }
     }
 }
