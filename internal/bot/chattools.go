@@ -280,6 +280,46 @@ func (b *Bot) execWrite(tool onefrog.Tool, args json.RawMessage) (string, error)
 	return onefrog.Truncate(out, quickMaxOut), err
 }
 
+// toolLabel 把聊天层的工具调用变成界面上的小标签文字（可结合 Bot 状态解析资料库文档标题）。
+func (b *Bot) toolLabel(name string, args json.RawMessage) string {
+	switch name {
+	case "kb_read", "kb_write", "kb_delete":
+		var p struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		}
+		_ = json.Unmarshal(args, &p)
+		label := strings.TrimSpace(p.Title)
+		if label == "" && p.ID != "" && b != nil && b.kb != nil {
+			if doc, err := b.kb.Get(p.ID); err == nil && doc.Title != "" {
+				label = doc.Title
+			}
+		}
+		if label == "" {
+			label = strings.TrimSpace(p.ID)
+		}
+		label = firstLine(label, 36)
+		switch name {
+		case "kb_read":
+			if label != "" {
+				return "查阅了资料「" + label + "」"
+			}
+			return "查阅了资料库"
+		case "kb_write":
+			if label != "" {
+				return "更新了资料「" + label + "」"
+			}
+			return "写入了资料库"
+		case "kb_delete":
+			if label != "" {
+				return "删除了资料「" + label + "」"
+			}
+			return "删除了资料库文档"
+		}
+	}
+	return toolLabel(name, args)
+}
+
 // toolLabel 把聊天层的工具调用变成界面上的小标签文字。
 func toolLabel(name string, args json.RawMessage) string {
 	tg := firstLine(target(name, args), 40)
@@ -366,6 +406,28 @@ func toolLabel(name string, args json.RawMessage) string {
 		return "清理了任务工作树"
 	case "cancel_cli_task":
 		return "中止了 CLI 任务"
+	case "kb_list":
+		return "查看了资料库目录"
+	case "kb_search":
+		if tg != "" {
+			return "检索了资料库「" + tg + "」"
+		}
+		return "检索了资料库"
+	case "kb_read":
+		if tg != "" {
+			return "查阅了资料「" + tg + "」"
+		}
+		return "查阅了资料库"
+	case "kb_write":
+		if tg != "" {
+			return "更新了资料「" + tg + "」"
+		}
+		return "写入了资料库"
+	case "kb_delete":
+		if tg != "" {
+			return "删除了资料「" + tg + "」"
+		}
+		return "删除了资料库文档"
 	}
 	return ""
 }

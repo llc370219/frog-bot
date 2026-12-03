@@ -106,6 +106,7 @@ struct BotSettingsView: View {
                 if session != nil {
                     Section {
                         NavigationLink(value: Nav.channels(ref)) { Text("API 渠道") }
+                        NavigationLink(value: Nav.knowledge(ref)) { Text("专属资料库") }
                         NavigationLink(value: Nav.scheduler(ref)) { Text("自动调度器") }
                     }
                 }

@@ -669,3 +669,163 @@ struct UsageSummaryResponse: Codable, Hashable {
         items = (try? c.decodeIfPresent([UsageSummaryItem].self, forKey: .items)) ?? []
     }
 }
+
+// MARK: - Bot 专属资料库
+
+struct KnowledgeMeta: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var category: String
+    var tags: [String]
+    var summary: String
+    var excerpt: String
+    var chars: Int
+    var updated_by: String
+    var created_at: String
+    var updated_at: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, category, tags, summary, excerpt, chars, updated_by, created_at, updated_at
+    }
+
+    init(
+        id: String,
+        title: String,
+        category: String = "",
+        tags: [String] = [],
+        summary: String = "",
+        excerpt: String = "",
+        chars: Int = 0,
+        updated_by: String = "user",
+        created_at: String = "",
+        updated_at: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.category = category
+        self.tags = tags
+        self.summary = summary
+        self.excerpt = excerpt
+        self.chars = chars
+        self.updated_by = updated_by
+        self.created_at = created_at
+        self.updated_at = updated_at
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        category = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? ""
+        tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []
+        summary = (try? c.decodeIfPresent(String.self, forKey: .summary)) ?? ""
+        excerpt = (try? c.decodeIfPresent(String.self, forKey: .excerpt)) ?? ""
+        chars = (try? c.decodeIfPresent(Int.self, forKey: .chars)) ?? 0
+        updated_by = (try? c.decodeIfPresent(String.self, forKey: .updated_by)) ?? ""
+        created_at = (try? c.decodeIfPresent(String.self, forKey: .created_at)) ?? ""
+        updated_at = (try? c.decodeIfPresent(String.self, forKey: .updated_at)) ?? ""
+    }
+
+    var displayPreview: String {
+        let s = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !s.isEmpty { return s }
+        return excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var isBotAuthored: Bool { updated_by.lowercased() == "bot" }
+}
+
+struct KnowledgeDoc: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var category: String
+    var tags: [String]
+    var summary: String
+    var excerpt: String
+    var chars: Int
+    var updated_by: String
+    var created_at: String
+    var updated_at: String
+    var content: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, category, tags, summary, excerpt, chars, updated_by, created_at, updated_at, content
+    }
+
+    init(
+        id: String,
+        title: String,
+        category: String = "",
+        tags: [String] = [],
+        summary: String = "",
+        excerpt: String = "",
+        chars: Int = 0,
+        updated_by: String = "user",
+        created_at: String = "",
+        updated_at: String = "",
+        content: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.category = category
+        self.tags = tags
+        self.summary = summary
+        self.excerpt = excerpt
+        self.chars = chars
+        self.updated_by = updated_by
+        self.created_at = created_at
+        self.updated_at = updated_at
+        self.content = content
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        category = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? ""
+        tags = (try? c.decodeIfPresent([String].self, forKey: .tags)) ?? []
+        summary = (try? c.decodeIfPresent(String.self, forKey: .summary)) ?? ""
+        excerpt = (try? c.decodeIfPresent(String.self, forKey: .excerpt)) ?? ""
+        chars = (try? c.decodeIfPresent(Int.self, forKey: .chars)) ?? 0
+        updated_by = (try? c.decodeIfPresent(String.self, forKey: .updated_by)) ?? ""
+        created_at = (try? c.decodeIfPresent(String.self, forKey: .created_at)) ?? ""
+        updated_at = (try? c.decodeIfPresent(String.self, forKey: .updated_at)) ?? ""
+        content = (try? c.decodeIfPresent(String.self, forKey: .content)) ?? ""
+    }
+
+    var isBotAuthored: Bool { updated_by.lowercased() == "bot" }
+}
+
+struct KnowledgeListResult: Codable, Hashable {
+    var items: [KnowledgeMeta]
+    var categories: [String]
+    var total: Int
+    var total_chars: Int
+
+    enum CodingKeys: String, CodingKey {
+        case items, categories, total, total_chars
+    }
+
+    init(items: [KnowledgeMeta] = [], categories: [String] = [], total: Int = 0, total_chars: Int = 0) {
+        self.items = items
+        self.categories = categories
+        self.total = total
+        self.total_chars = total_chars
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = (try? c.decodeIfPresent([KnowledgeMeta].self, forKey: .items)) ?? []
+        categories = (try? c.decodeIfPresent([String].self, forKey: .categories)) ?? []
+        total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? items.count
+        total_chars = (try? c.decodeIfPresent(Int.self, forKey: .total_chars)) ?? 0
+    }
+}
+
+struct KnowledgeDraftPayload: Encodable {
+    var title: String
+    var content: String
+    var category: String
+    var tags: [String]
+    var summary: String
+}

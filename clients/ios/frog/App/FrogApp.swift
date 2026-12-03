@@ -54,6 +54,7 @@ enum Nav: Hashable {
     case chat(BotRef)
     case projectDetail(server: UUID, projectID: String)
     case scheduler(BotRef)
+    case knowledge(BotRef)
     case bot(BotRef)
     case channels(BotRef)
     case agy(UUID)
@@ -218,6 +219,8 @@ struct RootView: View {
             }
         case .scheduler(let ref):
             if let s = model.session(ref) { SchedulerView(session: s) } else { Unavailable(text: "这个 Bot 现在连不上。") }
+        case .knowledge(let ref):
+            if let s = model.session(ref) { KnowledgeView(session: s) } else { Unavailable(text: "这个 Bot 现在连不上。") }
         case .bot(let ref): BotSettingsView(ref: ref)
         case .channels(let ref):
             if let s = model.session(ref) { ChannelsView(session: s) } else { Unavailable(text: "这台服务器现在连不上。") }

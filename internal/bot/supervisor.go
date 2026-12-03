@@ -160,6 +160,9 @@ func (b *Bot) schedule() {
 		if profile.Instructions != "" {
 			task.Instructions += "\n\n职责与工作偏好：\n" + profile.Instructions
 		}
+		if kbBrief := strings.TrimSpace(b.knowledgeBrief()); kbBrief != "" {
+			task.Instructions += "\n\n" + kbBrief
+		}
 		if cp, ok := b.loadCheckpoint(t.ID); ok {
 			task.Resume, task.StartStep = cp.Messages, cp.Steps
 		}

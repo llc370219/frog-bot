@@ -109,10 +109,10 @@ struct ChatView: View {
         }
     }
 
-    // MARK: 顶部悬浮毛玻璃栏（左返回 + 中间仅头像与 Bot 名 + 右侧边栏设置）
+    // MARK: 顶部悬浮毛玻璃栏（左返回 + 中间仅头像与 Bot 名 + 右资料库与侧边栏设置）
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             Button {
                 Haptics.tap()
                 if !path.isEmpty { path.removeLast() }
@@ -142,29 +142,44 @@ struct ChatView: View {
 
             Spacer(minLength: 4)
 
-            Button {
-                Haptics.tap()
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                    drawerOpen = true
-                }
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "sidebar.right")
-                        .font(.system(size: 16.5, weight: .medium))
+            HStack(spacing: 8) {
+                Button {
+                    Haptics.tap()
+                    path.append(.knowledge(session.ref))
+                } label: {
+                    Image(systemName: "books.vertical")
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(Theme.fg)
                         .frame(width: 44, height: 44)
                         .glassControl(shape: .circle, elevated: false)
-                    if session.pendingApprovals > 0 {
-                        Circle()
-                            .fill(Theme.warnDot)
-                            .frame(width: 9, height: 9)
-                            .overlay(Circle().strokeBorder(Theme.homeCanvas, lineWidth: 1.5))
-                            .offset(x: -2, y: 2)
+                }
+                .buttonStyle(GlassPressStyle())
+                .accessibilityLabel("专属资料库")
+
+                Button {
+                    Haptics.tap()
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        drawerOpen = true
+                    }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "sidebar.right")
+                            .font(.system(size: 16.5, weight: .medium))
+                            .foregroundStyle(Theme.fg)
+                            .frame(width: 44, height: 44)
+                            .glassControl(shape: .circle, elevated: false)
+                        if session.pendingApprovals > 0 {
+                            Circle()
+                                .fill(Theme.warnDot)
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().strokeBorder(Theme.homeCanvas, lineWidth: 1.5))
+                                .offset(x: -2, y: 2)
+                        }
                     }
                 }
+                .buttonStyle(GlassPressStyle())
+                .accessibilityLabel("Bot 设置侧边栏")
             }
-            .buttonStyle(GlassPressStyle())
-            .accessibilityLabel("Bot 设置侧边栏")
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)

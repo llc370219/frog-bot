@@ -169,25 +169,29 @@ var peerRouteID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
 // The same list is enforced on both listeners. In particular there is no
 // catch-all forwarding for approvals, secrets or device administration.
 func peerBotRoute(method, rest string) bool {
+	parts := strings.Split(rest, "/")
 	if method == http.MethodGet {
 		switch rest {
-		case "info", "stream", "files", "schedules", "settings":
+		case "info", "stream", "files", "schedules", "settings", "knowledge":
 			return true
 		}
+		return len(parts) == 2 && parts[0] == "knowledge" && peerRouteID.MatchString(parts[1])
+	}
+	if method == http.MethodPut || method == http.MethodDelete {
+		return len(parts) == 2 && parts[0] == "knowledge" && peerRouteID.MatchString(parts[1])
 	}
 	if method != http.MethodPost {
 		return false
 	}
 	switch rest {
-	case "messages", "stop", "regenerate", "uploads", "settings", "settings/routes", "settings/models", "settings/test":
+	case "messages", "stop", "regenerate", "uploads", "settings", "settings/routes", "settings/models", "settings/test", "knowledge":
 		return true
 	}
-	parts := strings.Split(rest, "/")
 	if len(parts) < 2 || !peerRouteID.MatchString(parts[1]) {
 		return false
 	}
 	if len(parts) == 2 {
-		return parts[0] == "cards"
+		return parts[0] == "cards" || parts[0] == "knowledge"
 	}
 	if len(parts) != 3 {
 		return false
@@ -205,15 +209,19 @@ func peerBotRoute(method, rest string) bool {
 		case "pause", "resume", "run", "delete":
 			return true
 		}
+	case "knowledge":
+		return parts[2] == "delete"
 	}
 	return false
 }
 
 func limitPeerBody(w http.ResponseWriter, r *http.Request, rest string) {
-	if r.Method == http.MethodPost {
+	if r.Method == http.MethodPost || r.Method == http.MethodPut {
 		limit := int64(1 << 20)
 		if rest == "uploads" {
 			limit += maxUpload
+		} else if rest == "knowledge" || strings.HasPrefix(rest, "knowledge/") {
+			limit = maxKnowledgeJSONBody
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 	}
@@ -228,7 +236,7 @@ func (bs *Bots) proxyPeerBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body io.Reader
-	if r.Method == http.MethodPost {
+	if r.Method == http.MethodPost || r.Method == http.MethodPut {
 		limitPeerBody(w, r, rest)
 		body = r.Body
 	}

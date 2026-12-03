@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Bot 模式右侧栏上半区：日程 / 关联项目（双 Tab 切换，对齐 RightCodingPanel 视觉）
+// MARK: - Bot 模式右侧栏上半区：日程 / 关联项目 / 资料库（三 Tab 切换，对齐 RightCodingPanel 视觉）
 
 @MainActor
 struct RightBotInspectorPanel: View {
@@ -10,6 +10,9 @@ struct RightBotInspectorPanel: View {
 
     @State private var scheduleCreateTrigger = 0
     @State private var treeRefreshNonce = UUID()
+    @State private var knowledgeCreateTrigger = 0
+    @State private var knowledgeRefreshNonce = UUID()
+    @State private var knowledgeLoading = false
 
     private var workspace: MacHostWorkspaceStore? {
         server.map { model.workspace(for: $0) }
@@ -32,6 +35,13 @@ struct RightBotInspectorPanel: View {
                     RightBotProjectsPane(
                         server: server,
                         treeRefreshNonce: $treeRefreshNonce
+                    )
+                case .knowledge:
+                    RightBotKnowledgePane(
+                        server: server,
+                        refreshNonce: knowledgeRefreshNonce,
+                        createTrigger: knowledgeCreateTrigger,
+                        isLoading: $knowledgeLoading
                     )
                 }
             }
@@ -57,14 +67,21 @@ struct RightBotInspectorPanel: View {
                     options: RightBotTab.allCases,
                     selection: $model.rightBotTab,
                     compact: true,
-                    icon: { $0 == .schedule ? "calendar" : "folder" },
+                    icon: {
+                        switch $0 {
+                        case .schedule: return "calendar"
+                        case .projects: return "folder"
+                        case .knowledge: return "books.vertical"
+                        }
+                    },
                     title: { $0.rawValue }
                 )
 
                 Spacer(minLength: 4)
 
                 if let server, let ws = workspace {
-                    if model.rightBotTab == .schedule {
+                    switch model.rightBotTab {
+                    case .schedule:
                         Button {
                             Task { await ws.refreshSchedules() }
                         } label: {
@@ -87,7 +104,8 @@ struct RightBotInspectorPanel: View {
                         .buttonStyle(IconButtonStyle(size: 24))
                         .disabled(!server.isOnline)
                         .help("新建日程或 Bot 自动化")
-                    } else {
+
+                    case .projects:
                         Button {
                             treeRefreshNonce = UUID()
                             Task { await ws.refreshWorkspace() }
@@ -111,6 +129,30 @@ struct RightBotInspectorPanel: View {
                         .buttonStyle(IconButtonStyle(size: 24))
                         .disabled(!server.isOnline)
                         .help("新建或关联项目目录")
+
+                    case .knowledge:
+                        Button {
+                            knowledgeRefreshNonce = UUID()
+                        } label: {
+                            if knowledgeLoading {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                        }
+                        .buttonStyle(IconButtonStyle(size: 24))
+                        .help("刷新当前 Bot 资料库")
+
+                        Button {
+                            knowledgeCreateTrigger &+= 1
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .buttonStyle(IconButtonStyle(size: 24))
+                        .disabled(!server.isOnline || model.selection == nil)
+                        .help("新建资料库文档")
                     }
                 }
             }

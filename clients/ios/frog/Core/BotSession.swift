@@ -17,6 +17,7 @@ final class BotSession {
     var tasks: [String: BotTask] = [:]
     var approvals: [String: Approval] = [:]
     var scheduleRevision = 0
+    var knowledgeRevision = 0
 
     // 聊天层这一轮（流式，临时）
     var streaming = ""
@@ -246,6 +247,7 @@ final class BotSession {
             ready = true
             busy = d["busy"].bool
             scheduleRevision += 1
+            knowledgeRevision += 1
 
         case "message":
             let role = d["role"].str
@@ -366,6 +368,9 @@ final class BotSession {
             if st == "needs_verify" || st == "failed" || st == "expired" {
                 news("定时计划「\(d["plan"]["title"].str)」：\(st)", .task)
             }
+
+        case "knowledge.changed":
+            knowledgeRevision += 1
 
         default:
             break
@@ -673,6 +678,38 @@ final class BotSession {
         let updated: Schedule = try await client.send("PUT", basePath + "/schedules/\(id)", body: draft)
         scheduleRevision += 1
         return updated
+    }
+
+    // MARK: 专属资料库
+
+    func listKnowledge(query: String = "", category: String = "", tag: String = "") async throws -> KnowledgeListResult {
+        var qs: [URLQueryItem] = []
+        let trimmedQ = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCat = category.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQ.isEmpty { qs.append(URLQueryItem(name: "q", value: trimmedQ)) }
+        if !trimmedCat.isEmpty { qs.append(URLQueryItem(name: "category", value: trimmedCat)) }
+        if !trimmedTag.isEmpty { qs.append(URLQueryItem(name: "tag", value: trimmedTag)) }
+        return try await client.get(basePath + "/knowledge", query: qs)
+    }
+
+    func getKnowledge(_ id: String) async throws -> KnowledgeDoc {
+        let eid = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await client.get(basePath + "/knowledge/\(eid)")
+    }
+
+    func createKnowledge(_ draft: KnowledgeDraftPayload) async throws -> KnowledgeDoc {
+        try await client.send("POST", basePath + "/knowledge", body: draft)
+    }
+
+    func updateKnowledge(_ id: String, _ draft: KnowledgeDraftPayload) async throws -> KnowledgeDoc {
+        let eid = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await client.send("PUT", basePath + "/knowledge/\(eid)", body: draft)
+    }
+
+    func deleteKnowledge(_ id: String) async throws {
+        let eid = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        try await client.post(basePath + "/knowledge/\(eid)/delete")
     }
 
     func loadWorkspaceConfig() async {

@@ -536,6 +536,7 @@ struct HomeView: View {
                 Label(isPinned ? "取消置顶" : "置顶对话", systemImage: isPinned ? "pin.slash" : "pin")
             }
             Button { path.append(.bot(item.ref)) } label: { Label("Bot 设置", systemImage: "slider.horizontal.3") }
+            Button { path.append(.knowledge(item.ref)) } label: { Label("专属资料库", systemImage: "books.vertical") }
             Button { path.append(.scheduler(item.ref)) } label: { Label("自动调度器", systemImage: "calendar.badge.clock") }
         }
     }

@@ -108,6 +108,15 @@ struct FrogApp: App {
                 }
                 .keyboardShortcut("j", modifiers: [.command])
                 .disabled(model.selection == nil)
+                Button("专属资料库") {
+                    model.workspaceMode = .bot
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        model.rightSidebarVisible = true
+                        model.rightBotTab = .knowledge
+                    }
+                }
+                .keyboardShortcut("k", modifiers: [.command])
+                .disabled(model.selection == nil)
                 Divider()
                 Button("扫描本机 Frog Bot") {
                     Task { await model.discoverLocalHost(manual: true) }

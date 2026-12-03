@@ -36,6 +36,7 @@ type BotLayout struct {
 	HistoryDBPath     string // history.db (SQLite FTS5 trigram)
 	BudgetPath        string // budget.json
 	SkillsDir         string // skills/
+	KnowledgeDir      string // knowledge/ (per-Bot Markdown knowledge base)
 	LogsDir           string // logs/
 	BrainDir          string // brain/ (isolated cwd for CLI Brain mode, no source code)
 	BrowserProfileDir string // browser_profile/
@@ -174,6 +175,7 @@ func (l Layout) BotDirs(botID, baseOverride, workspaceOverride string) BotLayout
 		HistoryDBPath:     filepath.Join(base, "history.db"),
 		BudgetPath:        filepath.Join(base, "budget.json"),
 		SkillsDir:         filepath.Join(base, "skills"),
+		KnowledgeDir:      filepath.Join(base, "knowledge"),
 		LogsDir:           filepath.Join(base, "logs"),
 		BrainDir:          filepath.Join(base, "brain"),
 		BrowserProfileDir: filepath.Join(base, "browser_profile"),
@@ -189,6 +191,7 @@ func (bl BotLayout) EnsureBotDirs() error {
 	}{
 		{bl.BaseDir, 0o700},
 		{bl.SkillsDir, 0o700},
+		{bl.KnowledgeDir, 0o700},
 		{bl.LogsDir, 0o700},
 		{bl.BrainDir, 0o700},
 		{bl.BrowserProfileDir, 0o700},
