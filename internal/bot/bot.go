@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"frogbot/internal/memory"
 	"frogbot/internal/onefrog"
 	"frogbot/internal/scheduler"
 	"frogbot/internal/vault"
@@ -55,6 +56,7 @@ type Bot struct {
 	chatG    *onefrog.Guard
 	guard    *onefrog.Guard // 任务和聊天层共用的审批管线
 	vault    *vault.Vault
+	kb       *memory.KnowledgeStore // 本 Bot 专属资料库（按需检索与读写）
 	sch      sched
 	sched    *scheduler.Engine // 定时唤醒器（持久化计划）
 
@@ -151,7 +153,8 @@ func newRuntime(cfg Config, modelOwner *Bot, profile *BotProfile) (*Bot, error) 
 		return nil, err
 	}
 	store.SetRedactor(vlt.RedactBytes)
-	b := &Bot{cfg: cfg, store: store, vault: vlt, approver: onefrog.NewQueueApprover(), kick: make(chan struct{}, 1),
+	b := &Bot{cfg: cfg, store: store, vault: vlt, kb: memory.NewKnowledgeStore(filepath.Join(cfg.DataDir, "knowledge")),
+		approver: onefrog.NewQueueApprover(), kick: make(chan struct{}, 1),
 		sch: sched{launched: map[string]bool{}}, modelOwner: modelOwner}
 	b.profile.Store(profile)
 	if modelOwner != nil {
@@ -193,6 +196,7 @@ func newRuntime(cfg Config, modelOwner *Bot, profile *BotProfile) (*Bot, error) 
 	resolveAgent := func() (onefrog.Provider, string) { return b.resolveModel(false) }
 	resolveFast := func() (onefrog.Provider, string) { return b.resolveModel(true) }
 	agent := &onefrog.Agent{ResolveModel: resolveAgent, Guard: agentGuard, Memory: b, Sink: onefrog.SinkFunc(b.onAgentEvent),
+		Tools: onefrog.NewRegistry(append(onefrog.DefaultTools(), b.knowledgeTools(false)...)...),
 		// 长任务的对话超过上限时，优先用轻量的聊天模型把旧步骤压缩成摘要（失败就退回机械摘要）。
 		Compactor: &onefrog.AutoCompactor{MaxTokens: cfg.ContextTokens, Summarize: onefrog.SummarizeWith(resolveFast)}}
 	b.mgr = onefrog.NewManager(agent, cfg.MaxConcurrent)

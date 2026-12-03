@@ -57,6 +57,7 @@ enum RightCodingTab: String, CaseIterable, Equatable {
 enum RightBotTab: String, CaseIterable, Equatable {
     case schedule = "日程"
     case connectors = "连接器"
+    case knowledge = "资料库"
 }
 
 enum NavHistoryEntry: Equatable {

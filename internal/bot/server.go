@@ -35,6 +35,9 @@ import (
 //	GET  /api/schedules             定时计划列表
 //	GET  /api/schedules/{id}         单个计划
 //	POST /api/schedules/{id}/{action} pause|resume|run|delete（界面按钮；创建/大改仍走聊天层审批）
+//	GET  /api/knowledge             本 Bot 专属资料库列表（支持 ?q=&category=&tag=）
+//	POST /api/knowledge             新建资料库文档
+//	GET/PUT/DELETE /api/knowledge/{id} 读取/更新/删除资料库文档
 //	POST /api/secrets/requests/{id}/cancel   取消密钥卡片（= 拒绝提供）
 func (b *Bot) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -371,6 +374,7 @@ func (b *Bot) Handler() http.Handler {
 			writeJSON(w, nil, fmt.Errorf("未知操作 %s（pause|resume|run|delete）", action))
 		}
 	})
+	b.mountKnowledgeRoutes(mux)
 	mux.HandleFunc("GET /api/stream", b.serveStream)
 	return mux
 }

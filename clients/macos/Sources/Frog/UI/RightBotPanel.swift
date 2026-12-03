@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Bot 模式右侧栏上半区：日程 / 连接器（双 Tab 切换，对齐 RightCodingPanel 视觉）
+// MARK: - Bot 模式右侧栏上半区：日程 / 连接器 / 资料库（三 Tab 切换，对齐 RightCodingPanel 视觉）
 
 @MainActor
 struct RightBotInspectorPanel: View {
@@ -9,6 +9,9 @@ struct RightBotInspectorPanel: View {
     let server: ServerEntry?
 
     @State private var scheduleCreateTrigger = 0
+    @State private var knowledgeCreateTrigger = 0
+    @State private var knowledgeRefreshNonce = UUID()
+    @State private var knowledgeLoading = false
 
     private var workspace: MacHostWorkspaceStore? {
         server.map { model.workspace(for: $0) }
@@ -29,6 +32,13 @@ struct RightBotInspectorPanel: View {
                     )
                 case .connectors:
                     RightBotConnectorsPane(server: server)
+                case .knowledge:
+                    RightBotKnowledgePane(
+                        server: server,
+                        refreshNonce: knowledgeRefreshNonce,
+                        createTrigger: knowledgeCreateTrigger,
+                        isLoading: $knowledgeLoading
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -53,35 +63,71 @@ struct RightBotInspectorPanel: View {
                     options: RightBotTab.allCases,
                     selection: $model.rightBotTab,
                     compact: true,
-                    icon: { $0 == .schedule ? "calendar" : "powerplug" },
+                    icon: {
+                        switch $0 {
+                        case .schedule: return "calendar"
+                        case .connectors: return "powerplug"
+                        case .knowledge: return "books.vertical"
+                        }
+                    },
                     title: { $0.rawValue }
                 )
 
                 Spacer(minLength: 4)
 
-                if let server, let ws = workspace, model.rightBotTab == .schedule {
-                    Button {
-                        Task { await ws.refreshSchedules() }
-                    } label: {
-                        if ws.loadingSchedules {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .medium))
+                if let server, let ws = workspace {
+                    switch model.rightBotTab {
+                    case .schedule:
+                        Button {
+                            Task { await ws.refreshSchedules() }
+                        } label: {
+                            if ws.loadingSchedules {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
                         }
-                    }
-                    .buttonStyle(IconButtonStyle(size: 24))
-                    .help("刷新日程")
+                        .buttonStyle(IconButtonStyle(size: 24))
+                        .help("刷新日程")
 
-                    Button {
-                        scheduleCreateTrigger &+= 1
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .semibold))
+                        Button {
+                            scheduleCreateTrigger &+= 1
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .buttonStyle(IconButtonStyle(size: 24))
+                        .disabled(!server.isOnline)
+                        .help("新建日程或 Bot 自动化")
+
+                    case .connectors:
+                        EmptyView()
+
+                    case .knowledge:
+                        Button {
+                            knowledgeRefreshNonce = UUID()
+                        } label: {
+                            if knowledgeLoading {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                        }
+                        .buttonStyle(IconButtonStyle(size: 24))
+                        .help("刷新当前 Bot 资料库")
+
+                        Button {
+                            knowledgeCreateTrigger &+= 1
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .buttonStyle(IconButtonStyle(size: 24))
+                        .disabled(!server.isOnline || model.selection == nil)
+                        .help("新建资料库文档")
                     }
-                    .buttonStyle(IconButtonStyle(size: 24))
-                    .disabled(!server.isOnline)
-                    .help("新建日程或 Bot 自动化")
                 }
             }
             .padding(.horizontal, 10)

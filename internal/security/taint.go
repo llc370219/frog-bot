@@ -92,6 +92,8 @@ func (t *TaintTracker) Reset() {
 var PersistentMutationActions = map[string]bool{
 	"memory_manage":   true,
 	"memory_write":    true,
+	"kb_write":        true,
+	"kb_delete":       true,
 	"skill_save":      true,
 	"create_schedule": true,
 	"update_schedule": true,
