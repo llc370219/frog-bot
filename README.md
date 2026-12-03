@@ -90,6 +90,13 @@ Frogbot pairs a self-hosted server runtime with native client applications acros
 
 ---
 
+## Community
+
+- [Telegram Group](https://t.me/+pKQYEaxzidU4ZjZh): Usage discussions, troubleshooting, and updates on new releases.
+- [LINUX DO](https://linux.do/): A sincere, friendly, united, and professional tech community.
+
+---
+
 ## Quick Start
 
 ### 1. Install the Server / CLI
