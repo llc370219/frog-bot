@@ -20,7 +20,7 @@ xcodebuild -project clients/ios/frog.xcodeproj -scheme frog -destination 'generi
   -allowProvisioningUpdates DEVELOPMENT_TEAM=你的TeamID build
 ```
 
-## 和 Mac / 安卓的不同
+## 和 Mac 的不同
 
 - iOS 会挂起后台的 App：切到后台后事件流和 Bot 互联都会暂停（互联会马上告诉服务器），回到前台自动重连并补齐消息。提醒只在 App 开着时有效，没有远程推送。
 - 允许 `http://IP:端口` 的明文连接，界面会标出「未加密」；连接局域网地址时系统会询问「本地网络」权限。

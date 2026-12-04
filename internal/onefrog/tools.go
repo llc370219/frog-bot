@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"frogbot/internal/procutil"
 )
 
 // Tool 是一个工具。Risk 根据参数给出风险等级，审批在 Execute 之前进行。
@@ -407,10 +409,15 @@ func SafeEnviron() []string {
 
 // shellCommand 优先用 bash；Windows 上没有 bash（没装 Git Bash / WSL）时退回 PowerShell。
 func shellCommand(ctx context.Context, command string) *exec.Cmd {
+	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		if _, err := exec.LookPath("bash"); err != nil {
-			return exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", command)
+			cmd = exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", command)
 		}
 	}
-	return exec.CommandContext(ctx, "bash", "-c", command)
+	if cmd == nil {
+		cmd = exec.CommandContext(ctx, "bash", "-c", command)
+	}
+	procutil.HideWindow(cmd)
+	return cmd
 }

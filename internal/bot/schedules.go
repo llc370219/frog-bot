@@ -164,18 +164,23 @@ func (b *Bot) scheduleMutate(op string, args json.RawMessage, apply func() (stri
 
 func parseScheduleDraft(a json.RawMessage) (scheduler.Draft, error) {
 	v, err := readArgs[struct {
-		ID         string `json:"id"`
-		ScheduleID string `json:"schedule_id"`
-		Title      string `json:"title"`
-		Prompt     string `json:"prompt"`
-		Kind       string `json:"kind"`
-		Timezone   string `json:"timezone"`
-		AtLocal    string `json:"at_local"` // 2006-01-02 15:04 或 15:04（今天/明天由后端按 now 理解：必须带日期）
-		Hour       int    `json:"hour"`
-		Minute     int    `json:"minute"`
-		Weekdays   []int  `json:"weekdays"`
-		Overlap    string `json:"overlap"`
-		Enabled    *bool  `json:"enabled"`
+		ID              string `json:"id"`
+		ScheduleID      string `json:"schedule_id"`
+		Title           string `json:"title"`
+		Prompt          string `json:"prompt"`
+		Kind            string `json:"kind"`
+		Timezone        string `json:"timezone"`
+		AtLocal         string `json:"at_local"` // 2006-01-02 15:04
+		Hour            int    `json:"hour"`
+		Minute          int    `json:"minute"`
+		Weekdays        []int  `json:"weekdays"`
+		MonthDays       []int  `json:"month_days"`
+		IntervalMinutes int    `json:"interval_minutes"`
+		WindowStart     string `json:"window_start"`
+		WindowEnd       string `json:"window_end"`
+		CronExpr        string `json:"cron_expr"`
+		Overlap         string `json:"overlap"`
+		Enabled         *bool  `json:"enabled"`
 	}](a)
 	if err != nil {
 		return scheduler.Draft{}, err
@@ -194,11 +199,24 @@ func parseScheduleDraft(a json.RawMessage) (scheduler.Draft, error) {
 	if tz == "" {
 		tz = scheduler.DefaultTimezone
 	}
-	spec := scheduler.Spec{Kind: scheduler.Kind(v.Kind), Timezone: tz, Hour: v.Hour, Minute: v.Minute}
+	spec := scheduler.Spec{
+		Kind:            scheduler.Kind(v.Kind),
+		Timezone:        tz,
+		Hour:            v.Hour,
+		Minute:          v.Minute,
+		MonthDays:       v.MonthDays,
+		IntervalMinutes: v.IntervalMinutes,
+		WindowStart:     strings.TrimSpace(v.WindowStart),
+		WindowEnd:       strings.TrimSpace(v.WindowEnd),
+		CronExpr:        strings.TrimSpace(v.CronExpr),
+	}
+	for _, d := range v.Weekdays {
+		spec.Weekdays = append(spec.Weekdays, time.Weekday(d))
+	}
 	switch spec.Kind {
 	case scheduler.Once:
 		if strings.TrimSpace(v.AtLocal) == "" {
-			return scheduler.Draft{}, errors.New("单次计划需要 at_local（例如 2026-11-10 09:00）")
+			return scheduler.Draft{}, errors.New("单次任务需要 at_local（例如 2026-11-10 09:00）")
 		}
 		loc := schedulerMustLoc(tz)
 		var t time.Time
@@ -222,16 +240,12 @@ func parseScheduleDraft(a json.RawMessage) (scheduler.Draft, error) {
 			return scheduler.Draft{}, fmt.Errorf("at_local 格式不对：%v", parseErr)
 		}
 		spec.AtLocal = t
-	case scheduler.Weekly:
-		if len(v.Weekdays) == 0 {
-			return scheduler.Draft{}, errors.New("每周计划需要 weekdays（0=周日 … 6=周六）")
+	case scheduler.Daily, scheduler.Weekly, scheduler.Monthly, scheduler.Interval, scheduler.Cron:
+		if err := spec.Validate(); err != nil {
+			return scheduler.Draft{}, err
 		}
-		for _, d := range v.Weekdays {
-			spec.Weekdays = append(spec.Weekdays, time.Weekday(d))
-		}
-	case scheduler.Daily:
 	default:
-		return scheduler.Draft{}, fmt.Errorf("kind 只能是 once/daily/weekly")
+		return scheduler.Draft{}, fmt.Errorf("kind 仅支持 once / daily / weekly / monthly / interval / cron")
 	}
 	en := true
 	if v.Enabled != nil {
@@ -245,12 +259,12 @@ func (b *Bot) scheduleTools() []onefrog.Tool {
 		return onefrog.PassSecrets{FuncTool: onefrog.FuncTool{ToolName: name, Desc: desc, JSONSchema: schema, RiskFn: safe,
 			Fn: func(_ context.Context, _ onefrog.ToolEnv, a json.RawMessage) (string, error) { return fn(a) }}}
 	}
-	draftSchema := `{"type":"object","properties":{"schedule_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"kind":{"type":"string","enum":["once","daily","weekly"]},"timezone":{"type":"string"},"at_local":{"type":"string"},"hour":{"type":"integer"},"minute":{"type":"integer"},"weekdays":{"type":"array","items":{"type":"integer"}},"overlap":{"type":"string","enum":["skip","queue"]},"enabled":{"type":"boolean"}},"required":["title","prompt","kind"]}`
+	draftSchema := `{"type":"object","properties":{"schedule_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"kind":{"type":"string","enum":["once","daily","weekly","monthly","interval","cron"]},"timezone":{"type":"string"},"at_local":{"type":"string"},"hour":{"type":"integer"},"minute":{"type":"integer"},"weekdays":{"type":"array","items":{"type":"integer"}},"month_days":{"type":"array","items":{"type":"integer"}},"interval_minutes":{"type":"integer"},"window_start":{"type":"string"},"window_end":{"type":"string"},"cron_expr":{"type":"string"},"overlap":{"type":"string","enum":["skip","queue"]},"enabled":{"type":"boolean"}},"required":["title","prompt","kind"]}`
 	return []onefrog.Tool{
-		tool("list_schedules", "列出全部定时计划：ID、启用状态、节奏、时区、下次触发、上次状态。",
+		tool("list_schedules", "列出本 Bot 的全部自动化定时任务：ID、启用状态、触发规则、下次触发、上次状态。",
 			`{"type":"object","properties":{}}`,
 			func(json.RawMessage) (string, error) { return b.listSchedulesText(), nil }),
-		tool("get_schedule", "查看一个定时计划的详情。",
+		tool("get_schedule", "查看一个 Bot 定时任务的详情。",
 			`{"type":"object","properties":{"schedule_id":{"type":"string"}},"required":["schedule_id"]}`,
 			func(a json.RawMessage) (string, error) {
 				v, _ := readArgs[struct {
@@ -263,7 +277,7 @@ func (b *Bot) scheduleTools() []onefrog.Tool {
 				raw, _ := json.MarshalIndent(p.Public(), "", "  ")
 				return string(raw), nil
 			}),
-		tool("create_schedule", "创建定时计划（once/daily/weekly）。会弹出审批卡片，用户确认后才生效。timezone 默认 Asia/Shanghai。at_local 用于 once（2006-01-02 15:04）；daily/weekly 用 hour/minute；weekly 还要 weekdays（0=周日…6=周六）。overlap=skip（默认，上一趟未完就跳过）或 queue。",
+		tool("create_schedule", "为 Bot 创建自动化定时任务（非用户个人日程；无持续时长）。支持 6 种触发模式：once(at_local)、daily(hour/minute)、weekly(weekdays 0=周日..6=周六 + hour/minute)、monthly(month_days 1..31 + hour/minute)、interval(interval_minutes 1..1440，可选 window_start/window_end 如 09:00/18:00 与 weekdays)、cron(标准 5 段 cron_expr 分 时 日 月 周)。会弹出审批卡片，用户确认后生效。",
 			draftSchema,
 			func(a json.RawMessage) (string, error) {
 				d, err := parseScheduleDraft(a)

@@ -13,7 +13,7 @@ import (
 	"frogbot/internal/onefrog"
 )
 
-// 客户端互联：Mac / 安卓客户端同时登录了几台服务器时，可以在这几台服务器的 Bot 之间转发文字消息
+// 客户端互联：Mac / iOS 客户端同时登录了几台服务器时，可以在这几台服务器的 Bot 之间转发文字消息
 // （ask_agent / message_agent）。服务器之间不直接连接，也不保存任何互联配置：
 //
 //   - 客户端开着时每隔一会儿调用 POST /api/relay/sync，告诉服务器「本机哪些 Bot 参与互联」和

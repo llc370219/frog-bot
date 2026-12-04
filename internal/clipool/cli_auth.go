@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"frogbot/internal/agy"
+	"frogbot/internal/procutil"
 	"frogbot/internal/vault"
 )
 
@@ -605,7 +606,9 @@ func (m *CLIAuthManager) buildExecCommand(ctx context.Context, exe string, args 
 			}
 		}
 	}
-	return exec.CommandContext(ctx, exe, args...)
+	cmd := exec.CommandContext(ctx, exe, args...)
+	procutil.HideWindow(cmd)
+	return cmd
 }
 
 func buildAuthChildEnv(exePath, homeDir, browserScript string) []string {
@@ -963,6 +966,7 @@ func (m *CLIAuthManager) SaveCredential(cliID, kind, value string) (*CLIAuthStat
 		if exe, err := m.resolveBinary(spec); err == nil && exe != "" && m.ExecCommandFn == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			cmd := exec.CommandContext(ctx, exe, "login", "--with-api-key")
+			procutil.HideWindow(cmd)
 			cmd.Stdin = strings.NewReader(value + "\n")
 			cmd.Env = buildAuthChildEnv(exe, m.HomeDir, "")
 			_ = cmd.Run()

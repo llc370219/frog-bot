@@ -50,7 +50,7 @@ type ReviewDecision struct {
 	WhitelistDomain string      `json:"whitelist_domain,omitempty"`
 }
 
-// ApprovalCard is pushed to Mac / Android / Web clients when VerdictAskUser is returned.
+// ApprovalCard is pushed to Mac / iOS / Web clients when VerdictAskUser is returned.
 type ApprovalCard struct {
 	ID              string            `json:"id"`
 	BotID           string            `json:"bot_id"`

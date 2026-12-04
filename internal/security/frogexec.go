@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"frogbot/internal/procutil"
 	"frogbot/internal/vault"
 )
 
@@ -248,6 +249,7 @@ func (b *ExecBridge) Execute(ctx context.Context, req ExecRequest) ExecResponse 
 	defer cancel()
 
 	cmd := exec.CommandContext(execCtx, cmdName, args...)
+	procutil.HideWindow(cmd)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}

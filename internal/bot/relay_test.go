@@ -16,7 +16,7 @@ import (
 	"frogbot/internal/onefrog"
 )
 
-// relayTestClient 模拟 Mac / 安卓客户端：同时连着两台服务器，在它们之间转发文字消息。
+// relayTestClient 模拟 Mac / iOS 客户端：同时连着两台服务器，在它们之间转发文字消息。
 type relayTestClient struct {
 	t       *testing.T
 	id      string

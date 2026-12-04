@@ -129,3 +129,92 @@ func TestDSTSpringForwardAmericaNewYork(t *testing.T) {
 		t.Fatalf("unexpected DST result %v ok=%v err=%v", next, ok, err)
 	}
 }
+
+func TestMonthlyNext(t *testing.T) {
+	loc := loadLoc(t, "Asia/Shanghai")
+	s := Spec{Kind: Monthly, Timezone: "Asia/Shanghai", MonthDays: []int{1, 15, 31}, Hour: 9, Minute: 0}
+	now := time.Date(2026, 1, 31, 10, 0, 0, 0, loc)
+	next, ok, err := s.Next(now)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 2, 1, 9, 0, 0, 0, loc)) {
+		t.Fatalf("feb 1 got %v ok=%v err=%v", next, ok, err)
+	}
+	// Feb has no 31st -> skips to March 1
+	now = time.Date(2026, 2, 16, 0, 0, 0, 0, loc)
+	next, ok, err = s.Next(now)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 3, 1, 9, 0, 0, 0, loc)) {
+		t.Fatalf("mar 1 got %v ok=%v err=%v", next, ok, err)
+	}
+}
+
+func TestIntervalNext(t *testing.T) {
+	loc := loadLoc(t, "Asia/Shanghai")
+
+	// 1. Plain every 15 minutes
+	plain := Spec{Kind: Interval, Timezone: "Asia/Shanghai", IntervalMinutes: 15}
+	now := time.Date(2026, 12, 4, 10, 4, 0, 0, loc)
+	next, ok, err := plain.Next(now)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 12, 4, 10, 15, 0, 0, loc)) {
+		t.Fatalf("plain interval got %v ok=%v err=%v", next, ok, err)
+	}
+
+	// 2. Daytime window 09:00-18:00 every 10 minutes on weekdays only
+	win := Spec{
+		Kind:            Interval,
+		Timezone:        "Asia/Shanghai",
+		IntervalMinutes: 10,
+		WindowStart:     "09:00",
+		WindowEnd:       "18:00",
+		Weekdays:        []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+	}
+	// Friday 17:55 -> 18:00 (inclusive window end)
+	friBeforeEnd := time.Date(2026, 12, 4, 17, 55, 0, 0, loc)
+	next, ok, err = win.Next(friBeforeEnd)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 12, 4, 18, 0, 0, 0, loc)) {
+		t.Fatalf("weekday window end got %v ok=%v err=%v", next, ok, err)
+	}
+	// Friday 18:00 exact -> rolls over to Monday 09:00
+	friEnd := time.Date(2026, 12, 4, 18, 0, 0, 0, loc)
+	next, ok, err = win.Next(friEnd)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 12, 7, 9, 0, 0, 0, loc)) {
+		t.Fatalf("weekday window rollover got %v ok=%v err=%v", next, ok, err)
+	}
+	// Friday 09:00 exact -> 09:10
+	friStart := time.Date(2026, 12, 4, 9, 0, 0, 0, loc)
+	next, ok, err = win.Next(friStart)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 12, 4, 9, 10, 0, 0, loc)) {
+		t.Fatalf("window step got %v ok=%v err=%v", next, ok, err)
+	}
+
+	// 3. Overnight window 22:00-02:00 every 30 minutes
+	night := Spec{Kind: Interval, Timezone: "Asia/Shanghai", IntervalMinutes: 30, WindowStart: "22:00", WindowEnd: "02:00"}
+	afterMidnight := time.Date(2026, 12, 5, 0, 10, 0, 0, loc)
+	next, ok, err = night.Next(afterMidnight)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 12, 5, 0, 30, 0, 0, loc)) {
+		t.Fatalf("overnight got %v ok=%v err=%v", next, ok, err)
+	}
+}
+
+func TestCronNext(t *testing.T) {
+	loc := loadLoc(t, "Asia/Shanghai")
+	// Every 5 minutes between 09:00 and 18:55 on Mon-Fri
+	s := Spec{Kind: Cron, Timezone: "Asia/Shanghai", CronExpr: "*/5 9-18 * * 1-5"}
+	// Friday 18:56 -> Monday 09:00
+	now := time.Date(2026, 12, 4, 18, 56, 0, 0, loc)
+	next, ok, err := s.Next(now)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 12, 7, 9, 0, 0, 0, loc)) {
+		t.Fatalf("cron weekday rollover got %v ok=%v err=%v", next, ok, err)
+	}
+	// Monday 09:00 -> Monday 09:05
+	next, ok, err = s.Next(next)
+	if err != nil || !ok || !next.Equal(time.Date(2026, 12, 7, 9, 5, 0, 0, loc)) {
+		t.Fatalf("cron step got %v ok=%v err=%v", next, ok, err)
+	}
+
+	// Invalid cron fails validation
+	if err := (Spec{Kind: Cron, CronExpr: "* * *"}).Validate(); err == nil {
+		t.Fatal("short cron should fail")
+	}
+	if err := (Spec{Kind: Cron, CronExpr: "61 * * * *"}).Validate(); err == nil {
+		t.Fatal("minute 61 should fail")
+	}
+}

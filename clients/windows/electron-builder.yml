@@ -1,0 +1,23 @@
+appId: io.github.llc370219.frog
+productName: frog
+compression: normal
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: ../../assets
+    to: assets
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: ../../assets/frog.png
+  signAndEditExecutable: false
+portable:
+  artifactName: frog-${version}-win-x64.exe

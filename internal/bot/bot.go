@@ -196,7 +196,7 @@ func newRuntime(cfg Config, modelOwner *Bot, profile *BotProfile) (*Bot, error) 
 	resolveAgent := func() (onefrog.Provider, string) { return b.resolveModel(false) }
 	resolveFast := func() (onefrog.Provider, string) { return b.resolveModel(true) }
 	agent := &onefrog.Agent{ResolveModel: resolveAgent, Guard: agentGuard, Memory: b, Sink: onefrog.SinkFunc(b.onAgentEvent),
-		Tools: onefrog.NewRegistry(append(onefrog.DefaultTools(), b.knowledgeTools(false)...)...),
+		Tools: onefrog.NewRegistry(append(append(onefrog.DefaultTools(), b.knowledgeTools(false)...), b.memoTools(false)...)...),
 		// 长任务的对话超过上限时，优先用轻量的聊天模型把旧步骤压缩成摘要（失败就退回机械摘要）。
 		Compactor: &onefrog.AutoCompactor{MaxTokens: cfg.ContextTokens, Summarize: onefrog.SummarizeWith(resolveFast)}}
 	b.mgr = onefrog.NewManager(agent, cfg.MaxConcurrent)

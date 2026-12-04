@@ -15,7 +15,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// Frame is the multiplexed WebSocket envelope used by Mac / Android / Web clients
+// Frame is the multiplexed WebSocket envelope used by Mac / iOS / Web clients
 // connected to a single Home Node to control all local & remote `bot@node` instances.
 type Frame struct {
 	Type    string          `json:"type"`
@@ -52,7 +52,7 @@ func (c *wsClient) send(f Frame) error {
 	return c.ws.WriteJSON(f)
 }
 
-// SinglePaneGateway manages all connected Mac / Android / Web multiplexed WebSocket clients,
+// SinglePaneGateway manages all connected Mac / iOS / Web multiplexed WebSocket clients,
 // transparently routing `bot@node` frames over FrogLink Mesh and triggering OfflinePushNotifier
 // when urgent approvals/verifications/security denials fire while clients are backgrounded.
 type SinglePaneGateway struct {
@@ -181,7 +181,7 @@ func (g *SinglePaneGateway) PushCLILogChunk(taskID, botID, chunk string) {
 	}
 }
 
-// ServeWS handles GET /api/v2/ws multiplexed connections from Mac / Android / Web clients.
+// ServeWS handles GET /api/v2/ws multiplexed connections from Mac / iOS / Web clients.
 func (g *SinglePaneGateway) ServeWS(w http.ResponseWriter, r *http.Request) {
 	up := websocket.Upgrader{
 		CheckOrigin: func(*http.Request) bool { return true },

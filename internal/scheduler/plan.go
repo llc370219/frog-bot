@@ -71,6 +71,7 @@ func (p Plan) Public() map[string]any {
 		"id": p.ID, "title": p.Title, "prompt": p.Prompt, "enabled": p.Enabled,
 		"overlap": p.Overlap, "kind": string(p.Spec.Kind), "timezone": tz,
 		"hour": p.Spec.Hour, "minute": p.Spec.Minute,
+		"summary":    DescribeSpec(p.Spec),
 		"created_at": p.CreatedAt, "updated_at": p.UpdatedAt,
 		"last_status": p.LastStatus, "last_task_id": p.LastTaskID, "last_claim": p.LastClaim,
 	}
@@ -83,6 +84,21 @@ func (p Plan) Public() map[string]any {
 			days[i] = int(d)
 		}
 		m["weekdays"] = days
+	}
+	if len(p.Spec.MonthDays) > 0 {
+		m["month_days"] = p.Spec.MonthDays
+	}
+	if p.Spec.IntervalMinutes > 0 {
+		m["interval_minutes"] = p.Spec.IntervalMinutes
+	}
+	if p.Spec.WindowStart != "" {
+		m["window_start"] = p.Spec.WindowStart
+	}
+	if p.Spec.WindowEnd != "" {
+		m["window_end"] = p.Spec.WindowEnd
+	}
+	if p.Spec.CronExpr != "" {
+		m["cron_expr"] = p.Spec.CronExpr
 	}
 	if p.NextRun != nil {
 		m["next_run"] = p.NextRun.Format(time.RFC3339)
@@ -111,18 +127,60 @@ func DescribeSpec(s Spec) string {
 	}
 	switch s.Kind {
 	case Once:
-		return fmt.Sprintf("单次 %s（%s）", WallIn(mustLoc(tz), s.AtLocal).Format("2006-01-02 15:04"), tz)
+		return fmt.Sprintf("单次 %s", WallIn(mustLoc(tz), s.AtLocal).Format("2006-01-02 15:04"))
 	case Daily:
-		return fmt.Sprintf("每天 %02d:%02d（%s）", s.Hour, s.Minute, tz)
+		return fmt.Sprintf("每天 %02d:%02d", s.Hour, s.Minute)
 	case Weekly:
-		names := []string{"日", "一", "二", "三", "四", "五", "六"}
-		var parts []string
-		for _, d := range s.Weekdays {
-			parts = append(parts, "周"+names[int(d)])
+		return fmt.Sprintf("%s %02d:%02d", describeWeekdays(s.Weekdays), s.Hour, s.Minute)
+	case Monthly:
+		parts := make([]string, len(s.MonthDays))
+		for i, d := range s.MonthDays {
+			parts[i] = fmt.Sprintf("%d", d)
 		}
-		return fmt.Sprintf("每%s %02d:%02d（%s）", joinCN(parts), s.Hour, s.Minute, tz)
+		return fmt.Sprintf("每月 %s 日 %02d:%02d", joinCN(parts), s.Hour, s.Minute)
+	case Interval:
+		var segs []string
+		if len(s.Weekdays) > 0 {
+			segs = append(segs, describeWeekdays(s.Weekdays))
+		}
+		if s.WindowStart != "" && s.WindowEnd != "" {
+			segs = append(segs, fmt.Sprintf("%s–%s", s.WindowStart, s.WindowEnd))
+		}
+		var freq string
+		if s.IntervalMinutes%60 == 0 && s.IntervalMinutes >= 60 {
+			freq = fmt.Sprintf("每 %d 小时", s.IntervalMinutes/60)
+		} else {
+			freq = fmt.Sprintf("每 %d 分钟", s.IntervalMinutes)
+		}
+		segs = append(segs, freq)
+		out := segs[0]
+		for i := 1; i < len(segs); i++ {
+			out += " " + segs[i]
+		}
+		return out
+	case Cron:
+		return fmt.Sprintf("Cron · %s", s.CronExpr)
 	}
 	return string(s.Kind)
+}
+
+func describeWeekdays(days []time.Weekday) string {
+	if len(days) == 5 &&
+		hasWeekday(days, time.Monday) && hasWeekday(days, time.Tuesday) &&
+		hasWeekday(days, time.Wednesday) && hasWeekday(days, time.Thursday) && hasWeekday(days, time.Friday) {
+		return "工作日"
+	}
+	if len(days) == 2 && hasWeekday(days, time.Saturday) && hasWeekday(days, time.Sunday) {
+		return "周末"
+	}
+	names := []string{"日", "一", "二", "三", "四", "五", "六"}
+	var parts []string
+	for _, d := range days {
+		if d >= time.Sunday && d <= time.Saturday {
+			parts = append(parts, "周"+names[int(d)])
+		}
+	}
+	return "每" + joinCN(parts)
 }
 
 func joinCN(parts []string) string {

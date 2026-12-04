@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"frogbot/internal/procutil"
 )
 
 // AgentCLIView 描述本机/宿主环境上探测到的一个 Agent CLI。
@@ -473,6 +475,7 @@ func probeCLIVersion(exePath string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exePath, "--version")
+	procutil.HideWindow(cmd)
 	cmd.Env = buildChildEnv(exePath)
 	out, err := cmd.Output()
 	if err != nil {
@@ -533,6 +536,7 @@ func probeAgyModels(ctx context.Context, exePath string) []ModelOption {
 	pctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(pctx, exePath, "models")
+	procutil.HideWindow(cmd)
 	cmd.Env = buildChildEnv(exePath)
 	out, err := cmd.Output()
 	if err != nil {
@@ -705,6 +709,7 @@ func ProbeAgyUsage(ctx context.Context, exePath string) []AgyUsageGroup {
 	pctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(pctx, exePath, "usage", "--json")
+	procutil.HideWindow(cmd)
 	cmd.Env = buildChildEnv(exePath)
 	out, err := cmd.Output()
 	if err != nil {

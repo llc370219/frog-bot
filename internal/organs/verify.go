@@ -17,6 +17,7 @@ import (
 
 	"frogbot/internal/clipool"
 	"frogbot/internal/host"
+	"frogbot/internal/procutil"
 	"github.com/gorilla/websocket"
 )
 
@@ -40,7 +41,7 @@ type VerifySession struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-// VerifyFrame is a live CDP Page.screencastFrame JPEG payload pushed to Mac/Android/Web Canvas.
+// VerifyFrame is a live CDP Page.screencastFrame JPEG payload pushed to Mac/iOS/Web Canvas.
 type VerifyFrame struct {
 	SessionID string `json:"session_id"`
 	DataBase64 string `json:"data_base64"`
@@ -436,6 +437,7 @@ func defaultLaunchCDP(ctx context.Context, sess VerifySession) (string, *websock
 		args = append(args, sess.URL)
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
+	procutil.HideWindow(cmd)
 	if err := cmd.Start(); err != nil {
 		return "", nil, nil, err
 	}

@@ -68,7 +68,7 @@ type Engine struct {
 
 func NewEngine(store *Store, host Host, cfg Config) *Engine {
 	if cfg.TickEvery <= 0 {
-		cfg.TickEvery = 15 * time.Second
+		cfg.TickEvery = 10 * time.Second
 	}
 	if cfg.MisfireGrace <= 0 {
 		cfg.MisfireGrace = 5 * time.Minute
@@ -258,8 +258,12 @@ func (e *Engine) fireOne(p Plan, now time.Time) (bool, error) {
 			} else if created {
 				e.Host.Emit("schedule.run", map[string]any{"plan": p.Public(), "claim": c})
 			}
-			// 推进到 due 之后的下一次
-			next, ok, err := p.Spec.Next(due)
+			// 推进到下一次：高频间隔/Cron 直接跳到 now 之后，避免休眠恢复后连续刷屏跳过几十条
+			anchor := due
+			if p.Spec.Kind == Interval || p.Spec.Kind == Cron {
+				anchor = now
+			}
+			next, ok, err := p.Spec.Next(anchor)
 			if err != nil {
 				return false, err
 			}

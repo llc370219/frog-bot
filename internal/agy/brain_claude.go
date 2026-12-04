@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"frogbot/internal/procutil"
 )
 
 // BrainClaudeOptions configures a persistent Claude Code stream-json session
@@ -114,6 +116,7 @@ func OpenBrainClaude(_ context.Context, opts BrainClaudeOptions) (*BrainClaudeSe
 	}
 
 	cmd := exec.Command(exe, args...)
+	procutil.HideWindow(cmd)
 	cmd.Dir = brainDir
 	cmd.Env = buildChildEnv(exe)
 	stdin, err := cmd.StdinPipe()

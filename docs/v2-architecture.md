@@ -18,5 +18,5 @@
 | 模块四：多 Agent 并行 Worktree 池与 CLI 大脑模式 | `internal/clipool/`, `internal/bot/cli_brain.go`, `internal/bot/mcp_server.go`, `internal/mcpbridge/` | Git Worktree 按任务分支并行写（解除单目录串行写锁）、`claude`/`codex`/`agy`/`grok`(`--permission-mode plan --json-schema`) 专职调度与 Diff/Merge/Cleanup 闭环；Bot 第二种工作模式（`chat_engine=cli`：`agy acp` / `claude` 纯大脑会话 + 独立 `brain/` 目录 + 禁本地写 + 内置 `frog-mcp` 桥） |
 | 模块五：无侵入 CLI 额度嗅探与熔断 | `internal/clipool/quota.go` | 管道正则实时嗅探 + 本地只读日志/账本估算、抢占式优先级信号量（用户 > 自愈 > 定时）、安全保留线与 `fallback_chain` 自动切换 |
 | 模块六：Playwright 浏览器池与 24h 器官 | `internal/organs/` | 纯 Go IMAP IDLE 两级过滤漏斗、防风控随机抖动 Cron (`~15m`) 与早晚报 Digest Queue、按需冷启闲置即焚浏览器池（禁导出 Cookie/StorageState）、就绪重放 CDP 远程过验证与改版自愈 |
-| 模块七：单点总控网关与离线唤醒 | `internal/gateway/`, `clients/macos/`, `clients/android/`, `clients/ios/` | `/api/v2/ws` 多路复用单点总控网关、`bot@node` 全网漫游、FCM/UnifiedPush/Bark/Telegram 可插拔离线唤醒、审批白名单卡片、CDP 触控过验证画布、实时 CLI 日志抽屉 |
+| 模块七：单点总控网关与离线唤醒 | `internal/gateway/`, `clients/macos/`, `clients/ios/` | `/api/v2/ws` 多路复用单点总控网关、`bot@node` 全网漫游、FCM/UnifiedPush/Bark/Telegram 可插拔离线唤醒、审批白名单卡片、CDP 触控过验证画布、实时 CLI 日志抽屉 |
 | 模块八：FrogLink Mesh 与资产灾备 | `internal/mesh/`, `internal/ops/`, `cmd/frogctl/` | Ed25519 一键配对、公网自动 NAT 中继与端到端加密信封、不破缓存的静态通讯录 + 内存心跳、`send_peer_message` 跨服污点传递、每日磁盘 GC、`frogctl backup/restore` 一键加密迁移 |

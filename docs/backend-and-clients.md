@@ -1,6 +1,6 @@
 # 后端与原生客户端
 
-frog 的原生客户端共用纯 Go 后端：macOS（SwiftUI）和 iOS / iPadOS（SwiftUI）。各客户端连接同一服务器时，共享 Bot、聊天、Coding 工作台、日程、专属资料库、目标与规划、任务、审批和文件。（Web 前端已全量弃用；Windows / Android 客户端已从 GitHub CI 与 Releases 下线。）
+frog 的原生客户端共用纯 Go 后端：macOS（SwiftUI）和 iOS / iPadOS（SwiftUI）。各客户端连接同一服务器时，共享 Bot、聊天、Coding 工作台、日程、专属资料库、目标与规划、任务、审批和文件。（Web 前端已全量弃用。）
 
 当前产品边界：单管理员，不是多租户 SaaS。模型和 CLI 在后端宿主机运行，客户端不需要保存模型密钥。
 

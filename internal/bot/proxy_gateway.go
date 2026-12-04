@@ -18,6 +18,7 @@ import (
 
 	"frogbot/internal/agy"
 	"frogbot/internal/atomicfile"
+	"frogbot/internal/procutil"
 	"frogbot/internal/vault"
 )
 
@@ -468,6 +469,7 @@ func (m *ProxyGatewayManager) Start(ctx context.Context) (ProxyGatewayStatus, er
 
 	pctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(pctx, bin, args...)
+	procutil.HideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()

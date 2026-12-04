@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"frogbot/internal/procutil"
 )
 
 // GitWorktreeEntry 描述一个 Git 仓库下的单个工作区（主仓库或某个 worktree 分支目录）。
@@ -107,6 +109,7 @@ func probeGitWorktreeInfo(dir string) gitWorktreeInfo {
 	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--git-common-dir", "--show-toplevel", "--abbrev-ref", "HEAD")
+	procutil.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return gitWorktreeInfo{}
@@ -194,6 +197,7 @@ func inspectProjectGit(dir string) gitProjectMeta {
 	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
 	defer cancel()
 	statusCmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v1", "-uall")
+	procutil.HideWindow(statusCmd)
 	stOut, err := statusCmd.Output()
 	if err != nil {
 		return meta
@@ -246,6 +250,7 @@ func ListGitWorktrees(dir string) []GitWorktreeEntry {
 	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "list", "--porcelain")
+	procutil.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil

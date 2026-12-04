@@ -179,7 +179,7 @@ type E2EEInnerFrame struct {
 }
 
 // DeriveE2EESessionKey computes the shared 32-byte AES-256-GCM key identically across
-// Go, Apple CryptoKit (iOS/macOS), Kotlin (Android), and WebCrypto:
+// Go, Apple CryptoKit (iOS/macOS), and WebCrypto:
 //   shared = X25519(myPriv, peerPub)
 //   ikm    = shared || psk (64 bytes)
 //   key    = HKDF-SHA256(ikm, salt="frog-e2ee-v1", info=hostID+"|"+peerID, len=32)

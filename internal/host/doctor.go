@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"frogbot/internal/agy"
+	"frogbot/internal/procutil"
 	"frogbot/internal/sandbox"
 
 	_ "modernc.org/sqlite"
@@ -126,7 +127,9 @@ func checkGitWorktree() DoctorCheck {
 			InstallCmd: "sudo apt-get install -y git",
 		}
 	}
-	out, err := exec.Command(gitPath, "--version").CombinedOutput()
+	gitCmd := exec.Command(gitPath, "--version")
+	procutil.HideWindow(gitCmd)
+	out, err := gitCmd.CombinedOutput()
 	if err != nil {
 		return DoctorCheck{
 			ID:     "git_worktree",

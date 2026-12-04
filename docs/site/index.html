@@ -1,0 +1,2147 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>frog — a self-hosted AI personal assistant</title>
+<meta name="description" content="frogbot is a self-hosted AI personal assistant. It turns your server or home computer into a private assistant that is on around the clock.">
+<link rel="icon" href="../../assets/frog.png">
+<style>
+/* ================= Tokens（取自 clients/macos & ios Theme.swift 深色模式） ================= */
+:root{
+  --canvas:#19191B; --side:#202022; --insp:#1D1D1F; --s1:#202022; --s2:#27272A;
+  --s3:rgba(255,255,255,.10); --hover:rgba(255,255,255,.06); --composer:#252528;
+  --bubble:#2B2B2F; --code:#242427; --button:#38383C; --segT:#2D2D30; --segA:#4C4C51;
+  --segAB:rgba(255,255,255,.18);
+  --fg:#F2F2F5; --fg2:#CACACE; --fg3:#8E8E94; --fg4:#717177;
+  --line:rgba(255,255,255,.085); --line2:rgba(255,255,255,.16);
+  --accent:#F2F2F5; --onAccent:#161618; --accentSoft:rgba(255,255,255,.12);
+  --ok:#30D158; --blue:#2F76F6; --warn:#E5A93B; --warnDot:#F59E0B; --warnSoft:rgba(245,158,11,.15);
+  --danger:#FF6961; --dangerSoft:rgba(255,105,97,.14); --red:#E35E52; --pblue:#5C85B8;
+  /* iOS */
+  --i-canvas:#191919; --i-s2:#232326; --i-glass:rgba(36,36,38,.92); --i-glassA:rgba(47,47,51,.96);
+  --i-bubble:#242427; --i-user:#343438;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#14161c;color:var(--fg);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+body{min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:48px 20px 64px;overflow-x:hidden}
+html{scroll-behavior:smooth}
+#demo,#install,#arch{scroll-margin-top:24px}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(ellipse 72% 46% at 50% -6%, rgba(255,255,255,.20), transparent 58%),
+    radial-gradient(ellipse 30% 36% at 0% 22%, rgba(126,160,228,.16), transparent 68%),
+    radial-gradient(ellipse 28% 32% at 100% 12%, rgba(227,155,86,.13), transparent 66%),
+    radial-gradient(ellipse 60% 34% at 50% 108%, rgba(255,255,255,.07), transparent 62%)}
+.page,.site-foot{position:relative;z-index:1}
+svg.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none;display:block}
+.mono{font-family:var(--mono)}
+
+/* ================= 页面头部 & Tabs ================= */
+.hero{text-align:center;margin-bottom:8px;position:relative}
+.lang{display:flex;justify-content:center;align-items:center;gap:2px;margin:0 0 22px}
+.lang button{all:unset;cursor:pointer;padding:4px 10px;font-size:12px;letter-spacing:.16em;color:rgba(255,255,255,.38);font-weight:560}
+.lang button.on{color:#fff}
+.lang button:hover{color:rgba(255,255,255,.78)}
+.hero img{width:60px;height:60px;border-radius:15px}
+.brand{position:relative;display:flex;align-items:center;justify-content:center;gap:22px;margin-bottom:18px}
+.brand::before{content:"";position:absolute;left:50%;top:54%;width:340px;height:150px;transform:translate(-50%,-50%);pointer-events:none;z-index:-1;
+  background:radial-gradient(ellipse, rgba(255,255,255,.22), transparent 68%);filter:blur(6px)}
+.cli-logo{height:56px;display:block;filter:drop-shadow(0 14px 22px rgba(0,0,0,.35))}
+.hero img{box-shadow:0 12px 28px rgba(0,0,0,.35), 0 0 32px rgba(255,255,255,.12)}
+.cli-logo .w{fill:#f2f2f5}
+.cli-logo .c{fill:#808080;animation:blink 1.06s steps(1) infinite}
+.hero p{margin:0 auto;max-width:760px;color:#8e8e94;font-size:15px;line-height:1.7}
+.demo-head{display:flex;flex-direction:column;align-items:center;width:100%;margin-bottom:28px;position:relative;z-index:2}
+.caption{color:#f2f2f5;font-size:26px;font-weight:560;letter-spacing:-.035em;line-height:1.4;margin:0 auto 22px;max-width:720px;min-height:112px;text-align:center;opacity:0}
+.caption.in{opacity:1;transition:opacity .45s ease}
+.tabs{display:flex;gap:4px;padding:0;border:0;background:none;box-shadow:none;margin:0;flex-wrap:wrap;justify-content:center}
+.tab{all:unset;position:relative;padding:6px 12px 10px;cursor:pointer;color:rgba(255,255,255,.38);font-weight:500;font-size:13.5px;letter-spacing:-.01em;transition:color .25s}
+.tab:hover{color:rgba(255,255,255,.72)}
+.tab.on{color:#fff}
+.tab .bar{position:absolute;left:12px;right:12px;bottom:2px;height:1px;background:rgba(255,255,255,.16);opacity:0;overflow:hidden}
+.tab.on .bar{opacity:1}
+.tab .bar i{display:block;height:100%;width:0;background:#fff}
+.tab.on .bar i{animation:fill var(--dur,14s) linear forwards}
+@keyframes fill{to{width:100%}}
+
+.viewport{width:min(1500px,100%);position:relative}
+.stage{position:absolute;left:0;top:0;width:1500px;height:860px;transform-origin:0 0}
+
+/* ================= Mac 窗口 ================= */
+.mac{position:absolute;left:0;top:10px;width:1220px;height:800px;border-radius:12px;overflow:hidden;display:flex;
+  background:var(--canvas);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 0 0 1px rgba(255,255,255,.16),0 28px 70px rgba(0,0,0,.38),0 0 90px rgba(255,255,255,.05);
+  transition:filter .6s,transform .6s;font-size:13px;color:var(--fg)}
+.mac.dim{filter:brightness(.55) saturate(.8);transform:scale(.985)}
+.topbar{height:40px;flex:none;display:flex;align-items:center;border-bottom:.5px solid var(--line)}
+.ib{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--fg3);font-size:13px;flex:none}
+.ib.sm{width:24px;height:24px}
+
+/* 左栏 */
+.sb{width:262px;flex:none;background:var(--side);display:flex;flex-direction:column;border-right:.5px solid var(--line)}
+.lights{display:flex;gap:8px;padding-left:14px;width:74px;flex:none}
+.lights i{width:12px;height:12px;border-radius:50%;display:block}
+.navc{display:flex;gap:2px}
+.navc .ib{font-size:12px}
+.modesw{position:relative;display:flex;background:var(--segT);padding:2.5px;border-radius:10.5px;border:.5px solid var(--line);margin-left:auto;margin-right:10px}
+.modesw .knob{position:absolute;top:2.5px;left:2.5px;width:38px;height:26px;border-radius:8px;background:var(--segA);
+  border:.75px solid var(--segAB);box-shadow:0 .5px 1.5px rgba(0,0,0,.4);transition:transform .38s cubic-bezier(.3,1.25,.5,1)}
+.modesw.code .knob{transform:translateX(38px)}
+.modesw span{position:relative;width:38px;height:26px;display:grid;place-items:center;color:var(--fg3);font-size:13px;transition:color .3s}
+.modesw span.on{color:var(--fg)}
+.sb-search{display:flex;gap:6px;align-items:center;padding:2px 10px 8px}
+.sfield{flex:1;height:28px;background:var(--s2);border-radius:8px;border:.5px solid var(--line);display:flex;align-items:center;gap:6px;padding:0 9px;color:var(--fg4);font-size:12.5px}
+.newb{width:24px;height:24px;border-radius:50%;background:var(--segT);border:.5px solid var(--line2);display:grid;place-items:center;font-size:11.5px;color:var(--fg)}
+.sb-list{flex:1;overflow:hidden;padding:0 6px;display:flex;flex-direction:column;gap:2px}
+.sec{display:flex;align-items:center;gap:5px;padding:6px 8px 4px;font-size:11.5px;font-weight:500;color:var(--fg3)}
+.sec svg{font-size:8.5px;color:var(--fg4)}
+.brow{display:flex;gap:11px;padding:7.5px 10px;border-radius:10px;align-items:center;transition:background .25s}
+.brow.sel{background:var(--s3)}
+.brow .meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.l1,.l2{display:flex;align-items:center;gap:6px;min-width:0}
+.brow .nm{font-size:13.5px;font-weight:500;white-space:nowrap}
+.brow.sel .nm{font-weight:600}
+.brow .tm{margin-left:auto;font:11px var(--mono);color:var(--fg4);flex:none}
+.brow .sub{font-size:12px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;transition:color .3s}
+.tone-blue{color:var(--blue)!important}.tone-warn{color:var(--warn)!important;font-weight:500}.tone-fg2{color:var(--fg2)!important}
+.badge{min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--blue);color:#fff;font-size:10.5px;font-weight:600;display:grid;place-items:center;flex:none;animation:pop .3s}
+@keyframes pop{0%{transform:scale(.4)}70%{transform:scale(1.15)}100%{transform:scale(1)}}
+.av{position:relative;flex:none;border-radius:50%;background:#EDEDF0;isolation:isolate}
+.av img{position:absolute;inset:6%;width:88%;height:88%;mix-blend-mode:multiply}
+.av .st{position:absolute;right:-1px;bottom:-1px;border-radius:50%;display:grid;place-items:center;animation:pop .3s}
+.st.work{width:11px;height:11px;background:var(--ok);box-shadow:0 0 0 2px var(--ring,var(--side))}
+.st.stap{width:13px;height:13px;background:var(--warnDot);box-shadow:0 0 0 1.8px var(--ring,var(--side));color:#fff;font:700 8px/1 var(--sans)}
+.sb-foot{border-top:.5px solid var(--line);padding:8px 10px;display:flex;gap:6px}
+.host{flex:1;height:30px;border-radius:8px;background:rgba(45,45,48,.85);border:.5px solid var(--line);display:flex;align-items:center;gap:7px;padding:0 10px;font-size:12.5px;font-weight:500}
+.host .dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.host svg{margin-left:auto;font-size:9px;color:var(--fg4)}
+.gearb{width:30px;height:30px;border-radius:8px;background:rgba(45,45,48,.65);border:.5px solid var(--line);display:grid;place-items:center;color:var(--fg3);font-size:14px}
+
+/* Coding 树 */
+.tree{padding:2px 6px;display:flex;flex-direction:column;gap:1px}
+.tproj{display:flex;align-items:center;gap:6px;padding:6px 8px;font-size:12.5px;font-weight:600}
+.tproj .fold{color:var(--fg2);font-size:13px}
+.chipm{font:10px var(--mono);background:var(--s2);color:var(--fg3);padding:1px 6px;border-radius:9px;font-weight:400}
+.cnt{font-size:10.5px;color:var(--fg4);font-weight:400}
+.tagent{display:flex;align-items:center;gap:6px;padding:5px 8px 5px 22px;font-size:12px;font-weight:500;color:var(--fg2)}
+.tagent img{width:15px;height:15px;border-radius:4px}
+.tsess{margin-left:33px;border-left:1px solid var(--line);padding-left:4px;display:flex;flex-direction:column;gap:1px}
+.srow{display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:7px;font-size:12.5px;transition:background .25s;min-width:0}
+.srow.sel{background:var(--s3)}
+.srow > span:first-child{flex:none}
+.srow .sn{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srow .tm{margin-left:auto;flex:none;font-size:10.5px;color:var(--fg4)}
+.gdot{width:5px;height:5px;border-radius:50%;background:var(--fg4);flex:none;margin:0 2.5px}
+
+/* 中栏 */
+.center{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--canvas);position:relative}
+.ctop{background:var(--s1);padding:0 12px;gap:6px}
+.title-cap{height:30px;min-width:0;flex:0 1 auto;display:flex;align-items:center;gap:7px;padding:0 12px 0 5px;border-radius:15px;background:rgba(39,39,42,.75);
+  box-shadow:inset 0 0 0 .65px var(--segAB);font-size:13px;font-weight:600;overflow:hidden;white-space:nowrap}
+.title-cap .repo,.title-cap .slash,.title-cap .chipm,.title-cap img{flex:none}
+.title-cap .sess{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#codeView .title-cap{gap:6px}
+#codeView .modelcap{padding:0 6px}
+.agentcap{height:26px;border-radius:13px;background:var(--segT);display:flex;align-items:center;gap:6px;padding:0 10px;font-size:11.5px;font-weight:500;color:var(--fg2);margin-left:auto}
+.agentcap img{width:13px;height:13px;border-radius:3px}
+.agentcap svg{font-size:8.5px;color:var(--fg4)}
+.pend{height:24px;border-radius:12px;background:var(--warnSoft);color:var(--warn);font-size:11.5px;font-weight:500;display:none;align-items:center;gap:6px;padding:0 9px;animation:pop .3s}
+.pend.show{display:flex}
+.pend i{width:6px;height:6px;border-radius:50%;background:var(--warnDot)}
+.tl-scroll{flex:1;overflow:hidden;position:relative}
+.tl{max-width:700px;margin:0 auto;padding:22px 28px 16px;display:flex;flex-direction:column;gap:16px}
+.dtime{display:flex;align-items:center;gap:10px;color:var(--fg4);font:500 11px var(--mono)}
+.dtime::before,.dtime::after{content:"";flex:1;height:.5px;background:var(--line)}
+.umsg{align-self:flex-end;max-width:480px;background:var(--accent);color:var(--onAccent);font-size:14px;line-height:20px;padding:7px 13px;border-radius:17px 17px 5px 17px}
+.arow{display:flex;align-items:flex-end;gap:9px}
+.bubs{display:flex;flex-direction:column;gap:3px;align-items:flex-start;min-width:0}
+.bub{background:var(--bubble);font-size:14px;line-height:20px;padding:7px 13px;border-radius:17px;max-width:520px}
+.bubs .bub:last-child{border-bottom-left-radius:5px}
+.bub b{font-weight:600}
+.caret{color:var(--accent);animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.indent{margin-left:37px}
+.live{font-size:12px;color:var(--fg3);margin:-8px 0 0 37px;transition:opacity .3s}
+.think{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--fg3);padding:2px 0 4px}
+.think svg{font-size:13px}
+.rise{animation:rise .32s ease-out both}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.dots{display:inline-flex;gap:3.5px;padding:7px 2px}
+.dots i{width:5px;height:5px;border-radius:50%;background:var(--fg4);animation:dot 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dot{0%,40%,100%{opacity:.35;transform:none}20%{opacity:1;transform:translateY(-2px)}}
+.spin{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--line2);border-top-color:var(--accent);animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* 任务卡 */
+.task{background:var(--s2);border-radius:12px;box-shadow:inset 0 0 0 1px transparent;transition:box-shadow .3s}
+.task.await{box-shadow:inset 0 0 0 1px rgba(229,169,59,.45)}
+.task .hd{display:flex;align-items:center;gap:12px;padding:11px 14px}
+.task .stic{width:16px;height:16px;display:grid;place-items:center;font-size:15px;flex:none}
+.task .tt{font-size:13.5px;font-weight:500;display:flex;align-items:center;gap:7px}
+.task .sl{font-size:12px;color:var(--fg2);margin-top:2px}
+.task.idle .sl{color:var(--fg3)}
+.task .chev{margin-left:auto;color:var(--fg4);font-size:11px;transition:transform .2s}
+.task.open .chev{transform:rotate(180deg)}
+.task .ops{display:flex;gap:2px;color:var(--fg3)}
+.task .body{border-top:.5px solid var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:9px;overflow:hidden;transition:max-height .4s,padding .4s,opacity .3s;max-height:400px}
+.task:not(.open) .body{max-height:0;padding-top:0;padding-bottom:0;opacity:0;border-top-color:transparent}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;padding:2px 7px;border-radius:10px;background:var(--s2)}
+.chip.warn{background:var(--warnSoft);color:var(--warn)}
+.chip svg{font-size:9px}
+.step{display:flex;align-items:center;gap:8px;font-size:13px}
+.step .ic{font-size:14px;color:var(--fg3);width:16px;display:grid;place-items:center}
+.step .vb{font-weight:500}
+.step.done .vb{color:var(--fg3);font-weight:400}
+.step .tg{font:12px var(--mono);color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step .end{margin-left:auto;display:flex;align-items:center;gap:6px;font:11px var(--mono);color:var(--fg3);flex:none}
+.step .end .spin{width:11px;height:11px}
+.ok{color:var(--ok)}
+
+/* 审批卡 */
+.appr{background:var(--warnSoft);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px;transition:all .35s}
+.appr .ah{display:flex;gap:10px}
+.appr .ah>svg{font-size:17px;color:var(--warn);margin-top:1px}
+.appr .q{font-size:13.5px;font-weight:600}
+.appr .qs{font-size:12.5px;color:var(--fg2);margin-top:2px}
+.detail{font:12.5px/1.5 var(--mono);background:var(--s1);border-radius:8px;border:.5px solid var(--line);padding:10px 13px;color:var(--fg)}
+.detail .p{color:var(--fg4)}
+.appr .af{display:flex;align-items:center;gap:8px}
+.appr .note{font-size:11.5px;color:var(--fg3);flex:1}
+.pill{height:26px;padding:0 12px;border-radius:6px;font-size:13px;display:inline-flex;align-items:center;white-space:nowrap;transition:transform .12s,filter .12s}
+.pill.pri{background:var(--accent);color:var(--onAccent);font-weight:500}
+.pill.sec{background:var(--button);color:var(--fg);box-shadow:inset 0 0 0 .5px var(--line2)}
+.pill.dng{background:var(--button);color:var(--danger);box-shadow:inset 0 0 0 .5px var(--line2)}
+.pill.press{transform:scale(.94);filter:brightness(.85)}
+.decided{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ok)}
+.decided .mono{font-size:12px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+/* 底部输入区 */
+.bottom{max-width:700px;width:100%;margin:0 auto;padding:8px 28px 14px;display:flex;flex-direction:column;gap:8px}
+.dock{height:32px;border-radius:10px;background:var(--s2);display:flex;align-items:center;gap:8px;padding:0 12px;font-size:12.5px;color:var(--fg3);animation:rise .3s}
+.dock b{color:var(--fg);font-weight:500}
+.dock .r{margin-left:auto;font:11.5px var(--mono);display:flex;align-items:center;gap:8px}
+.dock .spin{width:12px;height:12px}
+.composer{background:var(--composer);border-radius:18px;border:.5px solid var(--line2);box-shadow:0 3px 8px rgba(0,0,0,.32);padding:8px 10px;display:flex;align-items:flex-end;gap:8px}
+.composer .ib{width:30px;height:30px;font-size:15px}
+.cin{flex:1;font-size:14px;line-height:22px;padding:4px 0;min-height:30px;color:var(--fg)}
+.cin:empty::before{content:attr(data-ph);color:var(--fg4)}
+.send{width:30px;height:30px;border-radius:50%;background:var(--s3);color:var(--fg4);display:grid;place-items:center;font-size:14px;transition:all .2s;flex:none}
+.send svg{stroke-width:2.4}
+.send.on{background:var(--accent);color:var(--onAccent)}
+.hint{font-size:11px;color:var(--fg4);padding:0 12px}
+
+/* Coding 画布 */
+.cv-scroll{flex:1;overflow:hidden}
+.cv{max-width:780px;margin:0 auto;padding:24px 32px;display:flex;flex-direction:column;gap:14px}
+.ublk{display:flex;gap:10px;background:rgba(39,39,42,.65);border-radius:10px;padding:10px 12px;box-shadow:inset 2.5px 0 0 var(--accent);font-size:14.5px;font-weight:500}
+.ublk .g{font-family:var(--mono);color:var(--accent)}
+.md{font-size:14.5px;line-height:1.65;color:var(--fg)}
+.md code{font:12.5px var(--mono);background:var(--s2);padding:1px 5px;border-radius:5px}
+.tline{display:flex;align-items:center;gap:8px;font:12px var(--mono);color:var(--fg2)}
+.tline .spin{width:11px;height:11px}
+.tline svg{font-size:12px}
+.codeblk{background:var(--code);border-radius:12px;overflow:hidden}
+.codeblk .h{display:flex;font-size:11px;color:var(--fg4);font-weight:500;padding:8px 12px 0}
+.codeblk .h span:last-child{margin-left:auto;display:flex;gap:4px;align-items:center}
+.codeblk pre{margin:0;padding:8px 12px 10px;font:12.5px/1.6 var(--mono);color:var(--fg2)}
+.codeblk .del{color:var(--danger)}.codeblk .add{color:var(--ok)}
+.tokcap{flex:none;white-space:nowrap;font:11px var(--mono);background:var(--s2);padding:3px 8px;border-radius:10px;color:var(--fg3)}
+.modelcap{height:24px;flex:none;white-space:nowrap;border-radius:12px;background:var(--segT);display:flex;align-items:center;gap:5px;padding:0 9px;font-size:11.5px;color:var(--fg2)}
+
+/* 右栏 */
+.insp{width:300px;flex:none;background:var(--insp);border-left:.5px solid var(--line);display:flex;flex-direction:column}
+.seg{display:flex;background:var(--segT);padding:2px;border-radius:13px;border:.5px solid var(--line);position:relative}
+.seg span{height:22px;padding:0 8px;display:flex;align-items:center;gap:4px;font-size:11px;font-weight:500;color:var(--fg3);border-radius:11px;position:relative;z-index:1}
+.seg span svg{font-size:10.5px}
+.seg span.on{color:var(--fg);font-weight:600;background:var(--segA);box-shadow:inset 0 0 0 .65px var(--segAB),0 .5px 1.5px rgba(0,0,0,.35)}
+.itop{padding:0 10px;gap:4px}
+.itop .seg{margin-right:auto}
+.frow{display:flex;align-items:center;padding:8px 12px 6px;gap:8px}
+.navpill{margin-left:auto;display:flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:12px;background:var(--segT);border:.5px solid var(--line);font-size:10.5px;color:var(--fg2)}
+.navpill svg{font-size:9px;color:var(--fg3)}
+.navpill i{width:.5px;height:11px;background:var(--line2)}
+.week{display:grid;grid-template-columns:repeat(7,1fr);padding:4px 10px 8px;border-bottom:.5px solid var(--line);text-align:center}
+.week .wd{font-size:10.5px;color:var(--fg3);margin-bottom:4px}
+.week .dn{width:24px;height:24px;border-radius:7px;margin:0 auto;display:grid;place-items:center;font-size:12.5px}
+.week .dn.today{background:var(--red);color:#fff;font-weight:600}
+.week .ev{width:3.5px;height:3.5px;border-radius:50%;background:var(--fg3);margin:4px auto 0}
+.week .ev.no{visibility:hidden}
+.agenda{flex:1;overflow:hidden;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.aday{font-size:11.5px;font-weight:600;color:var(--fg3);margin-top:6px}
+.aday.t{color:var(--fg)}
+.aempty{font-size:11.5px;color:var(--fg4);padding:2px 0 4px}
+.evr{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:8px;background:rgba(39,39,42,.55);border:.5px solid var(--line)}
+.evr .vb{width:3px;height:32px;border-radius:2px;background:var(--accent);flex:none}
+.evr .vb.p{background:var(--pblue)}
+.evr .et{font-size:12.5px;font-weight:500;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.evr .es{font:11px var(--mono);color:var(--fg3);margin-top:2px}
+.evr .es span{font-family:var(--sans);color:var(--fg4);font-size:10.5px}
+.botcap{display:inline-flex;align-items:center;gap:4px;background:var(--s2);border-radius:9px;padding:1px 6px 1px 2px;font-size:10px;font-weight:400;color:var(--fg3)}
+.sw{margin-left:auto;width:30px;height:17px;border-radius:9px;background:var(--s3);box-shadow:inset 0 0 0 .5px var(--line2);position:relative;transition:background .25s;flex:none}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:13px;height:13px;border-radius:50%;background:var(--fg3);transition:transform .3s cubic-bezier(.3,1.3,.5,1),background .25s}
+.sw.on{background:var(--accent)}
+.sw.on::after{transform:translateX(13px);background:var(--onAccent)}
+.evr.new{animation:newrow 2.2s ease-out both}
+@keyframes newrow{0%{opacity:0;transform:translateY(-6px);box-shadow:0 0 0 0 rgba(255,255,255,0)}15%{opacity:1;transform:none;box-shadow:0 0 0 2px rgba(255,255,255,.35)}100%{box-shadow:0 0 0 0 rgba(255,255,255,0)}}
+.hsplit{height:.5px;background:var(--line)}
+.goals{height:36%;display:flex;flex-direction:column}
+.ghd{height:34px;display:flex;align-items:center;gap:6px;padding:0 12px;font-size:12px;font-weight:600}
+.ghd svg{font-size:11.5px;color:var(--fg2)}
+.ghd .r{margin-left:auto;font:10.5px var(--mono);color:var(--fg4)}
+.gbox{flex:1;margin:0 10px;background:var(--canvas);border-radius:8px;border:.6px solid var(--line);padding:10px;font-size:12px;line-height:1.7;color:var(--fg2);white-space:pre-line}
+.gft{display:flex;align-items:center;gap:6px;padding:8px 10px 10px;font-size:10px;color:var(--fg4)}
+.gft .pill{height:22px;font-size:12px;padding:0 9px}
+.gft .pill:first-of-type{margin-left:auto}
+/* 文件树 */
+.ftree{padding:6px 8px;display:flex;flex-direction:column}
+.fr{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;font-size:12px;color:var(--fg2)}
+.fr .ch{font-size:8.5px;color:var(--fg4);width:9px}
+.fr .fi{font-size:12px;color:var(--fg3)}
+.fr.file .n{font-family:var(--mono)}
+.gb{margin-left:auto;font:9.5px var(--mono);padding:0 5px;border-radius:7px;animation:pop .3s}
+.gb.M{color:var(--warn);background:rgba(229,169,59,.14)}
+.gb.A{color:var(--ok);background:rgba(48,209,88,.14)}
+.fr.flash{animation:flash 1.4s ease-out}
+@keyframes flash{0%{background:rgba(229,169,59,.25)}100%{background:transparent}}
+.projcap{display:flex;align-items:center;gap:6px;padding:8px 10px 4px;flex-wrap:wrap}
+.projcap .c{height:25px;border-radius:12.5px;background:var(--segT);display:flex;align-items:center;gap:5px;padding:0 9px;font-size:12px;font-weight:500}
+.projcap .c svg{font-size:11px}
+.chgcap{font-size:10.5px;color:var(--warn);background:var(--warnSoft);border-radius:9px;padding:2px 7px}
+
+/* 模拟鼠标 */
+.cursor{position:absolute;left:0;top:0;width:22px;height:22px;z-index:50;pointer-events:none;opacity:0;transition:transform .9s cubic-bezier(.5,0,.2,1),opacity .3s;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))}
+.cursor.show{opacity:1}
+.ripple{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:2px solid rgba(255,255,255,.7);z-index:49;pointer-events:none;animation:ripple .6s ease-out forwards}
+@keyframes ripple{from{transform:scale(.3);opacity:1}to{transform:scale(1.6);opacity:0}}
+
+/* ================= iPhone ================= */
+.phone{position:absolute;left:1128px;top:58px;width:390px;height:844px;transform:scale(.9);transform-origin:0 0;
+  border-radius:62px;padding:12px;background:#1a1a1c;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 0 0 2px #4a4a50,inset 0 0 0 5px #16161a,0 0 0 1px rgba(255,255,255,.12),0 28px 64px rgba(0,0,0,.4);transition:transform .6s cubic-bezier(.3,1,.4,1)}
+.phone.focus{transform:scale(.97) translate(-40px,-30px)}
+.screen{position:relative;width:100%;height:100%;border-radius:50px;overflow:hidden;background:var(--i-canvas);color:var(--fg);font-size:15px}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:120px;height:35px;border-radius:20px;background:#000;z-index:30}
+.sbar{height:54px;display:flex;align-items:center;justify-content:space-between;padding:6px 34px 0 46px;font-weight:600;font-size:16px;position:relative;z-index:5}
+.sbar .ic{display:flex;gap:6px;align-items:center}
+.pv{position:absolute;inset:54px 0 0 0;display:flex;flex-direction:column;transition:transform .45s cubic-bezier(.3,1,.4,1),opacity .35s}
+.pv.off-r{transform:translateX(100%)}
+.pv.off-l{transform:translateX(-28%);opacity:0}
+.glass{background:var(--i-glass);box-shadow:inset 0 .75px 0 rgba(255,255,255,.12),0 2px 6px rgba(0,0,0,.35)}
+.ptabs{display:flex;gap:8px;padding:8px 16px 12px}
+.pc{width:44px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;gap:6px;color:var(--fg2);font-size:16px;flex:none;transition:all .35s cubic-bezier(.3,1.2,.5,1);overflow:hidden;white-space:nowrap}
+.pc.sel{flex:1;background:var(--i-glassA);color:var(--fg);padding:0 14px;justify-content:flex-start}
+.pc .lb{font-size:15px;font-weight:600;display:none}
+.pc.sel .lb{display:inline}
+.plist{flex:1;overflow:hidden;padding-top:4px}
+.psec{display:flex;align-items:center;gap:5px;padding:4px 18px 2px;font-size:13.5px;font-weight:500;color:var(--fg3)}
+.psec svg{font-size:10.5px;color:var(--fg4)}
+.prow{display:flex;gap:14px;padding:10px 18px;align-items:center;transition:background .2s}
+.prow.press{background:rgba(35,35,38,.7)}
+.prow .meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.prow .nm{font-size:16.5px;font-weight:500}
+.prow .tm{margin-left:auto;font:12.5px var(--mono);color:var(--fg4)}
+.prow .sub{font-size:14px;color:var(--fg3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.prow .badge{min-width:19px;height:19px;font-size:11px;border-radius:10px}
+.prow .st.work{width:12.5px;height:12.5px;box-shadow:0 0 0 2.2px var(--i-canvas)}
+.prow .st.stap{width:15px;height:15px;font-size:9px;box-shadow:0 0 0 2px var(--i-canvas)}
+.pbot{display:flex;gap:10px;padding:10px 16px 26px;background:linear-gradient(rgba(25,25,25,0),rgba(25,25,25,.88) 42%,#191919)}
+.pbot .c48{width:48px;height:48px;border-radius:24px;display:grid;place-items:center;font-size:18px;color:var(--fg2);flex:none}
+.pbot .srch{flex:1;height:48px;border-radius:24px;display:flex;align-items:center;gap:8px;padding:0 16px;color:var(--fg3);font-size:16px}
+.pbot .newc{background:var(--accent);color:var(--onAccent);font-size:21px;box-shadow:0 4px 10px rgba(0,0,0,.3)}
+.pbot .newc svg{stroke-width:2.4}
+.home-ind{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:134px;height:5px;border-radius:3px;background:rgba(255,255,255,.75);z-index:40}
+/* 通知横幅 */
+.banner{position:absolute;left:10px;right:10px;top:52px;z-index:35;border-radius:24px;padding:12px 14px;display:flex;gap:11px;align-items:center;
+  background:rgba(48,48,52,.86);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);box-shadow:0 10px 30px rgba(0,0,0,.5);
+  transform:translateY(calc(-100% - 70px));transition:transform .55s cubic-bezier(.3,1.25,.5,1)}
+.banner.show{transform:none}
+.banner img{width:38px;height:38px;border-radius:9px}
+.banner .bt{font-size:14.5px;font-weight:600;display:flex}
+.banner .bt span{margin-left:auto;font-weight:400;font-size:12.5px;color:rgba(255,255,255,.55)}
+.banner .bb{font-size:14px;color:rgba(255,255,255,.85);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.touch{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(255,255,255,.35);z-index:60;pointer-events:none;animation:touch .55s ease-out forwards}
+@keyframes touch{0%{transform:scale(.5);opacity:0}30%{opacity:1}100%{transform:scale(1.25);opacity:0}}
+/* 手机聊天 */
+.pchat-top{display:flex;align-items:center;gap:8px;padding:8px 16px 10px}
+.pchat-top .c44{width:44px;height:44px;border-radius:22px;display:grid;place-items:center;font-size:17px;color:var(--fg);flex:none;position:relative}
+.pchat-top .cap{height:44px;border-radius:22px;display:flex;align-items:center;gap:8px;padding:0 16px 0 8px;font-size:15.5px;font-weight:600;margin-right:auto}
+.wdot{position:absolute;top:8px;right:8px;width:9px;height:9px;border-radius:50%;background:var(--warnDot)}
+.ptl{flex:1;overflow:hidden;padding:12px 14px;display:flex;flex-direction:column;gap:14px;justify-content:flex-end}
+.ptl .umsg{background:var(--i-user);color:#f4f4f6;font-size:16px;line-height:22px;padding:10px 15px;border-radius:20px 20px 6px 20px;max-width:290px}
+.ptl .arow{gap:9px}
+.ptl .bub{background:var(--i-bubble);font-size:16px;line-height:22px;padding:10px 14px;border-radius:20px;box-shadow:inset 0 0 0 .5px var(--line)}
+.ptl .bubs{gap:4px}
+.ptl .bubs .bub:last-child{border-bottom-left-radius:6px}
+.ptl .indent{margin-left:39px}
+.ptl .task{border-radius:16px;background:var(--i-s2)}
+.ptl .task .tt{font-size:15px}
+.ptl .task .sl{font-size:12.5px}
+.ptl .appr{border-radius:18px;gap:11px}
+.ptl .appr .q{font-size:15.5px}.ptl .appr .qs{font-size:13.5px}
+.ptl .detail{background:var(--i-canvas);border-radius:12px;font-size:13px}
+.ptl .appr .af{flex-wrap:wrap;row-gap:10px}
+.ptl .appr .note{flex-basis:100%}
+.ptl .appr .pill.dng{margin-right:auto}
+.ptl .task .ops{display:none}
+.ptl .pill{height:32px;padding:0 12px;border-radius:16px;font-size:14px}
+.ptl .decided{font-size:13px}
+.pcomp{display:flex;gap:10px;align-items:flex-end;padding:10px 16px 28px}
+.pcomp .c46{width:46px;height:46px;border-radius:23px;display:grid;place-items:center;font-size:19px;color:var(--fg2);flex:none}
+.pcomp .fld{flex:1;min-height:46px;border-radius:23px;display:flex;align-items:center;padding:0 16px;color:var(--fg3);font-size:16px}
+/* 手机日程 */
+.pmh{display:flex;align-items:center;gap:8px;padding:0 16px 10px}
+.pmh .mn{font-size:21px;font-weight:700;display:flex;align-items:center;gap:5px}
+.pmh .mn svg{font-size:10.5px;color:var(--fg3)}
+.pseg{margin-left:auto;display:flex;background:var(--i-s2);border-radius:14px;padding:3px;box-shadow:inset 0 0 0 .5px var(--line)}
+.pseg span{font-size:12px;padding:5px 9px;border-radius:11px;color:var(--fg2)}
+.pseg span.on{background:var(--accent);color:var(--onAccent)}
+.tchip{height:30px;border-radius:8px;background:var(--i-s2);box-shadow:inset 0 0 0 .5px var(--line2);font-size:12.5px;font-weight:600;padding:0 9px;display:grid;place-items:center}
+.pweek{display:grid;grid-template-columns:repeat(7,1fr);padding:0 10px 10px;border-bottom:.5px solid var(--line);text-align:center}
+.pweek .wd{font-size:12px;color:var(--fg3);margin-bottom:5px}
+.pweek .dn{width:30px;height:30px;border-radius:8px;margin:0 auto;display:grid;place-items:center;font-size:15px}
+.pweek .dn.today{background:var(--red);color:#fff;font-weight:600}
+.pweek .ev{width:4px;height:4px;border-radius:50%;background:var(--fg3);margin:5px auto 0}
+.pweek .ev.no{visibility:hidden}
+.pag{flex:1;overflow:hidden;padding-top:14px;display:flex;flex-direction:column;gap:4px}
+.pag .aday{font-size:14px;padding:6px 18px 2px;margin:0}
+.pag .aempty{padding:4px 18px;font-size:13px}
+.pag .evr{background:none;border:0;padding:8px 18px;gap:12px;border-radius:0}
+.pag .evr .vb{width:3.5px;height:40px}
+.pag .evr .et{font-size:15.5px}
+.pag .evr .es{font-size:13px}
+.pag .evr .es span{font-size:12.5px}
+.pag .botcap{font-size:11px;padding:2px 7px 2px 2px}
+.pag .sw{width:42px;height:24px;border-radius:12px}
+.pag .sw::after{width:18px;height:18px;top:3px;left:3px}
+.pag .sw.on::after{transform:translateX(18px)}
+.pag .evr.new{animation:newrowp 2.2s ease-out both}
+@keyframes newrowp{0%{opacity:0;background:rgba(255,255,255,.12)}15%{opacity:1}100%{background:transparent}}
+.sbot{display:flex;justify-content:space-between;padding:10px 18px 26px}
+.sbot .cap2{display:flex;border-radius:24px;height:48px;align-items:center;padding:0 4px}
+.sbot .cap2 span{width:52px;height:44px;display:grid;place-items:center;font-size:18px;color:var(--fg2)}
+
+body.noanim *,body.noanim *::before,body.noanim *::after{animation-duration:0s!important;animation-delay:0s!important}
+/* ================= 系统架构（嵌进页面，色板沿用上方 Theme tokens） ================= */
+.arch{
+  width:min(1500px,100%);max-width:100%;min-width:0;
+  margin-top:72px;color:var(--fg);position:relative;
+}
+.arch-intro{text-align:center;margin-bottom:22px;padding:0 8px}
+.arch-intro .kicker{font:600 11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--fg3)}
+.arch-intro h2{margin:12px 0 8px;font-size:26px;font-weight:600;letter-spacing:-.03em;line-height:1.3;text-wrap:balance}
+.arch-intro p{margin:0 auto;max-width:640px;color:var(--fg3);font-size:14px;line-height:1.75}
+.arch .stats{display:flex;justify-content:center;gap:26px;margin-top:18px;flex-wrap:wrap}
+.arch .stats div{display:flex;align-items:baseline;gap:8px}
+.arch .stats b{font-size:22px;font-weight:600;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:var(--fg)}
+.arch .stats span{font-size:12px;color:var(--fg3)}
+.arch-panel{
+  background:var(--canvas);border-radius:16px;overflow:hidden;min-width:0;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 0 0 1px rgba(255,255,255,.12),0 24px 60px rgba(0,0,0,.32);
+}
+.arch .map-head{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:13px 16px;border-bottom:.5px solid var(--line);
+  font:600 11px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--fg3);
+}
+.arch .map-head .sp{flex:1;min-width:12px}
+.arch .map-head .hint{letter-spacing:.04em;text-transform:none;font-weight:500}
+.arch .map-head button,.arch .sheet .x,.arch .pis .stop,.arch .s-rel button{
+  cursor:pointer;background:transparent;color:var(--fg2);
+  border:.5px solid var(--line2);border-radius:8px;
+  font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;
+}
+.arch .map-head button{padding:6px 10px}
+.arch .map-head button:hover,.arch .sheet .x:hover,.arch .pis .stop:hover,.arch .s-rel button:hover{
+  background:var(--fg);color:var(--canvas);border-color:var(--fg);
+}
+.arch button:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}
+.arch .map-scroll{overflow-x:auto;background:var(--canvas);max-width:100%}
+.arch #archMap{display:block;width:100%;height:auto;min-width:1180px}
+.arch .zone rect.z{fill:none;stroke:rgba(255,255,255,.28);stroke-width:1;stroke-dasharray:2 4}
+.arch .zone rect.t{fill:rgba(255,255,255,.07)}
+.arch .zone text{font:600 10px var(--mono);letter-spacing:.12em;fill:var(--fg)}
+.arch .zone text.zs{fill:var(--fg4);font-weight:500}
+.arch .case{fill:none;stroke:var(--canvas);stroke-linecap:round;stroke-linejoin:round}
+.arch .route{fill:none;stroke-width:9;stroke-linecap:round;stroke-linejoin:round}
+.arch .thin{fill:none;stroke:rgba(255,255,255,.42);stroke-width:1.6;stroke-linejoin:round}
+.arch .ln{transition:opacity .35s}
+.arch .ln.fade{opacity:.12}
+.arch .st{cursor:pointer;transition:opacity .35s}
+.arch .st.fade{opacity:.22}
+.arch .st .mk{fill:var(--canvas);stroke:var(--fg);stroke-width:2.75;transition:transform .25s;transform-box:fill-box;transform-origin:center}
+.arch .st .mk.dot{fill:var(--fg);stroke:none}
+.arch .st:hover .mk{transform:scale(1.18)}
+.arch .st .ttl{font:700 15px var(--sans);fill:var(--fg);letter-spacing:-.01em}
+.arch .st .code{font:600 10.5px var(--mono);fill:var(--fg4);letter-spacing:.06em}
+.arch .st .sub{font:500 11px var(--mono);fill:var(--fg3)}
+.arch .st:hover .ttl{fill:var(--red)}
+.arch .st .ring{fill:none;stroke-width:3;opacity:0;transform-box:fill-box;transform-origin:center}
+.arch .st.arrive .ring{animation:archRing 1.1s ease-out}
+@keyframes archRing{0%{opacity:1;transform:scale(.6)}100%{opacity:0;transform:scale(3.2)}}
+.arch .st.arrive .cap{animation:archCap .9s ease-out}
+@keyframes archCap{0%{stroke:var(--red);stroke-width:5}100%{stroke:var(--fg);stroke-width:2.75}}
+.arch .grid-tick{stroke:rgba(255,255,255,.28);stroke-width:1}
+.arch .grid-num{font:500 9.5px var(--mono);fill:var(--fg4);letter-spacing:.08em}
+.arch .cap{fill:var(--canvas);stroke:var(--fg);stroke-width:2.75}
+.arch .cap-t{font:600 11px var(--mono);letter-spacing:.18em;fill:var(--fg)}
+.arch .defl text{font:500 11.5px var(--sans);fill:var(--fg2)}
+.arch .defl text.n{font:600 10px var(--mono);fill:var(--red)}
+.arch .pop{opacity:0;animation:archIn .6s cubic-bezier(.2,.8,.2,1) forwards}
+@keyframes archIn{to{opacity:1;transform:none}}
+.arch.paused .train{visibility:hidden}
+.arch .train rect{stroke:var(--canvas);stroke-width:2}
+.arch .lines{display:grid;grid-template-columns:repeat(3,1fr) minmax(200px,.82fr);border-top:.5px solid var(--line)}
+.arch .line-card{padding:18px 20px 20px;border-right:.5px solid var(--line);cursor:pointer;position:relative;transition:background .25s}
+.arch .line-card:hover,.arch .line-card.on{background:rgba(255,255,255,.035)}
+.arch .line-card.on::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c)}
+.arch .bullet{width:34px;height:34px;border-radius:50%;background:var(--c);color:#1a1a1c;display:grid;place-items:center;font:700 16px var(--sans);letter-spacing:-.03em;flex:none}
+.arch .line-card .row{display:flex;align-items:center;gap:12px}
+.arch .line-card h3{margin:0;font-size:17px;letter-spacing:-.02em;font-weight:600}
+.arch .line-card .en{font:600 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--fg4);margin-top:3px}
+.arch .stops{margin:12px 0 0;font-size:12.5px;line-height:1.75;color:var(--fg3)}
+.arch .stops b{color:var(--fg2);font-weight:600}
+.arch .ride{margin-top:12px;font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--fg2);display:inline-flex;gap:8px;align-items:center}
+.arch .ride::after{content:"→";transition:transform .25s}
+.arch .line-card:hover .ride::after{transform:translateX(4px)}
+.arch .keys{padding:18px 18px 20px;font-size:12.5px;color:var(--fg3);display:flex;flex-direction:column;gap:10px}
+.arch .keys .kr{display:flex;align-items:center;gap:10px}
+.arch .keys svg{flex:none}
+.arch .colophon{
+  display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  border-top:.5px solid var(--line);padding:12px 16px 14px;
+  font:500 10.5px/1.5 var(--mono);letter-spacing:.06em;color:var(--fg4);text-transform:uppercase;
+}
+.arch .sheet{
+  position:fixed;top:12px;right:12px;bottom:12px;width:min(420px,calc(100vw - 24px));z-index:60;
+  background:var(--side);color:var(--fg);border:.5px solid var(--line2);border-radius:16px;
+  transform:translateX(110%);transition:transform .45s cubic-bezier(.2,.8,.2,1);
+  overflow:auto;padding:28px 28px 36px;
+  box-shadow:0 24px 80px rgba(0,0,0,.5);
+}
+.arch .sheet.open{transform:none}
+.arch .sheet .x{position:absolute;top:16px;right:16px;padding:7px 10px}
+.arch .s-code{font-size:72px;font-weight:700;letter-spacing:-.06em;line-height:.85;margin-top:18px}
+.arch .s-zone{font:600 10.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--fg4);margin-top:16px}
+.arch .sheet h2{font-size:26px;letter-spacing:-.025em;margin:8px 0 6px;line-height:1.2;font-weight:600}
+.arch .s-sub{font:500 12px/1.6 var(--mono);color:var(--fg3)}
+.arch .s-lines{display:flex;gap:6px;margin-top:14px}
+.arch .s-lines span{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:#1a1a1c;font:700 13px var(--sans)}
+.arch .sheet ol{list-style:none;margin:22px 0 0;padding:0;border-top:.5px solid var(--line2);counter-reset:archi}
+.arch .sheet li{
+  counter-increment:archi;display:grid;grid-template-columns:34px 1fr;gap:4px;
+  padding:11px 0;border-bottom:.5px solid var(--line);font-size:13.5px;line-height:1.6;
+  opacity:0;transform:translateY(8px);transition:.45s;
+}
+.arch .sheet.open li{opacity:1;transform:none}
+.arch .sheet li::before{content:counter(archi,decimal-leading-zero);font:600 10.5px/2.1 var(--mono);color:var(--red)}
+.arch .s-rel{margin-top:20px;font:600 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--fg4)}
+.arch .s-rel div{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.arch .s-rel button{font-family:var(--sans);font-weight:500;font-size:12.5px;letter-spacing:0;text-transform:none;padding:5px 10px;color:var(--fg)}
+.arch .pis{
+  position:fixed;left:16px;right:16px;bottom:16px;z-index:50;
+  background:var(--side);color:var(--fg);border:.5px solid var(--line2);border-radius:14px;
+  box-shadow:0 18px 50px rgba(0,0,0,.45);
+  transform:translateY(130%);transition:transform .45s cubic-bezier(.2,.8,.2,1);
+}
+.arch .pis.show{transform:none}
+.arch .pis-in{max-width:1500px;margin:0 auto;padding:14px 16px;display:flex;align-items:center;gap:16px}
+.arch .pis .bullet{width:36px;height:36px;font-size:16px}
+.arch .pis .lbl{font:600 10px var(--mono);letter-spacing:.14em;color:var(--fg4);text-transform:uppercase}
+.arch .pis .now{font-size:16px;font-weight:600;letter-spacing:-.01em;margin-top:2px}
+.arch .pis .msg{flex:1;font-size:13.5px;line-height:1.5;color:var(--fg2);border-left:.5px solid var(--line2);padding-left:16px}
+.arch .pis .dots{display:flex;gap:6px}
+.arch .pis .dots i{width:8px;height:8px;border-radius:50%;border:1.5px solid rgba(255,255,255,.28);display:block}
+.arch .pis .dots i.on{background:var(--c);border-color:var(--c)}
+.arch .pis .stop{padding:7px 10px}
+@media (max-width:1100px){
+  .arch .lines{grid-template-columns:1fr}
+  .arch .line-card{border-right:0;border-bottom:.5px solid var(--line)}
+}
+@media (max-width:720px){
+  .arch{margin-top:48px}
+  .arch-intro h2{font-size:22px}
+  .arch .map-head .hint{flex-basis:100%}
+  .arch .pis{left:10px;right:10px;bottom:10px}
+  .arch .pis-in{flex-wrap:wrap;gap:10px}
+  .arch .pis .msg{border-left:0;padding-left:0;flex-basis:100%}
+  .arch .sheet{top:0;right:0;bottom:0;width:100%;border-radius:0}
+}
+@media (prefers-reduced-motion:reduce){
+  .arch .pop{opacity:1;animation:none}
+}
+/* ================= 下载 / 安装 ================= */
+.page{width:min(1500px,100%);display:flex;flex-direction:column;align-items:center}
+.page>.viewport,.page>.arch,.page>.band{width:100%}
+.hero-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:20px}
+#demo{margin-top:76px}
+.btn{height:36px;padding:0 14px;gap:7px;border-radius:10px;border:.5px solid var(--line2);background:transparent;color:var(--fg);text-decoration:none;display:inline-flex;align-items:center;font:600 13px var(--sans);cursor:pointer}
+.btn svg,.site-foot svg{display:block;flex:none}
+.btn svg{width:15px;height:15px}
+.site-foot svg{width:13px;height:13px}
+.btn:hover{background:rgba(255,255,255,.05)}
+.btn.pri{background:var(--fg);color:var(--canvas);border-color:var(--fg)}
+.btn.pri:hover{background:#fff;filter:none}
+.band{margin-top:48px;text-align:center;width:100%}
+.hero+.band{margin-top:36px}
+.band h2{margin:0 0 16px;font-size:22px;font-weight:600;letter-spacing:-.03em}
+.reel{width:100%;margin-top:84px}
+.reel h2{margin:0 0 8px;font-size:22px;font-weight:600;letter-spacing:-.03em;text-align:center}
+.reel-window{margin-top:28px;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent);mask-image:linear-gradient(90deg,transparent,#000 9%,#000 91%,transparent)}
+.reel-track{display:flex;width:max-content;animation:reel 46s linear infinite}
+.reel-window:hover .reel-track{animation-play-state:paused}
+.reel-item{width:440px;padding:6px 48px 18px 0;margin-right:48px;text-align:left;border-top:1px solid rgba(255,255,255,.16)}
+.reel-n{margin:18px 0 16px;font-size:64px;font-weight:560;letter-spacing:-.06em;line-height:.85;color:rgba(255,255,255,.16)}
+.reel-item h3{margin:0 0 10px;font-size:28px;font-weight:600;letter-spacing:-.035em}
+.reel-item p{margin:0;max-width:22em;color:var(--fg3);font-size:15px;line-height:1.7}
+@keyframes reel{to{transform:translateX(-50%)}}
+.install-line{width:min(760px,100%);margin:0 auto}
+.install-row{display:flex;align-items:center;gap:14px;height:52px;padding:0 8px 0 18px;background:#3a3a3c;border-radius:12px}
+.install-k{flex:none;font:500 14px var(--sans);color:#9b9ba1}
+.install-row code{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:13px/1 var(--mono);color:#bdbdc2;scrollbar-width:none}
+.install-row code::-webkit-scrollbar{display:none}
+.copy{flex:none;width:40px;height:40px;border:0;border-radius:10px;background:#2a2a2c;color:#fff;font:500 18px/1 var(--sans);cursor:pointer;display:grid;place-items:center}
+.copy svg{width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.copy:hover{background:#222224}
+.os{display:inline-flex;gap:18px;margin-top:14px;padding:0;border:0;background:none;box-shadow:none}
+.os button{appearance:none;border:0;background:none;padding:0;color:#8a8a90;font:600 13px var(--sans);cursor:pointer}
+.os button.on,.os button:hover{color:#fff}
+.site-foot{width:min(1500px,100%);margin-top:56px;text-align:center;color:#55555b;font-size:12px;line-height:1.8}
+.site-foot a{color:#8e8e94;text-decoration:none;margin:0 8px;display:inline-flex;align-items:center;gap:6px;vertical-align:middle}
+.site-foot a:hover{color:var(--fg)}
+@media (max-width:720px){
+  .reel-item{width:300px;margin-right:28px;padding-right:28px}
+  .reel-n{font-size:48px}
+  .reel-item h3{font-size:24px}
+}
+@media (prefers-reduced-motion:reduce){
+  .reel-track{animation:none}
+  .reel-window{overflow-x:auto}
+}
+</style>
+</head>
+<body id="top">
+
+<main class="page">
+<header class="hero">
+  <div class="lang" role="group" aria-label="Language">
+    <button type="button" id="langEn" class="on">EN</button>
+    <button type="button" id="langZh">中文</button>
+  </div>
+  <div class="brand">
+    <svg id="cliLogo" class="cli-logo" aria-label="FROG"></svg>
+    <img src="../../assets/frog.png" alt="frog">
+  </div>
+  <p data-en="frogbot is a self-hosted AI personal assistant. It turns your server or home computer into a private assistant that is on around the clock." data-zh="frogbot是一套自托管的ai个人助理工作系统，可以让您的服务器或家用电脑变成24小时全天候私人助理">frogbot is a self-hosted AI personal assistant. It turns your server or home computer into a private assistant that is on around the clock.</p>
+  <div class="hero-actions">
+    <a class="btn pri" href="https://github.com/llc370219/frog-bot/releases/latest/download/frog-macos.zip" data-en="Download macOS" data-zh="下载 macOS">Download macOS</a>
+    <a class="btn" href="#install" data-en="Install the server" data-zh="安装服务端">Install the server</a>
+    <a class="btn" href="https://github.com/llc370219/frog-bot" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    <a class="btn" href="https://t.me/+pKQYEaxzidU4ZjZh" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.6 20c-.2 1-.9 1.3-1.8.8l-5-3.7-2.4 2.3c-.3.3-.5.5-1 .5l.4-5.1 9.3-8.4c.4-.4-.1-.6-.6-.2L6.3 13.1 1.4 11.6c-1-.3-1-1 .2-1.5L20.5 3.1c.9-.3 1.6.2 1.4 1.2z"/></svg>Telegram</a>
+  </div>
+</header>
+
+<section class="band" id="install">
+  <h2 data-en="Server install" data-zh="服务端安装">Server install</h2>
+  <div class="install-line">
+    <div class="install-row">
+      <span class="install-k" data-en="Server" data-zh="服务端">Server</span>
+      <code id="installCmd">curl -fsSL https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.sh | sudo bash</code>
+      <button type="button" class="copy" aria-label="Copy" data-aria-en="Copy" data-aria-zh="复制"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
+    </div>
+  </div>
+  <div class="os" role="tablist">
+    <button type="button" class="on" data-cmd="curl -fsSL https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.sh | sudo bash">Linux</button>
+    <button type="button" data-cmd="curl -fsSL https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.sh | bash">macOS</button>
+    <button type="button" data-cmd="irm https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.ps1 | iex">Windows</button>
+  </div>
+</section>
+
+
+<div id="demo" class="demo-head">
+  <p class="caption" id="caption"></p>
+  <nav class="tabs" id="tabs"></nav>
+</div>
+
+<div class="viewport" id="viewport">
+  <div class="stage" id="stage">
+    <!-- ============ Mac ============ -->
+    <div class="mac" id="mac">
+      <aside class="sb">
+        <div class="topbar" style="border-bottom:0">
+          <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+          <div class="navc"><span class="ib" data-i="sidebarL"></span><span class="ib" data-i="chevL"></span><span class="ib" data-i="chevR"></span></div>
+          <div class="modesw" id="modesw"><div class="knob"></div><span class="on" data-i="bubbles"></span><span data-i="code"></span></div>
+        </div>
+        <div class="sb-search">
+          <div class="sfield"><span data-i="search"></span><span id="sbph" data-en="Search" data-zh="搜索">Search</span></div>
+          <span class="ib sm" data-i="sliders"></span>
+          <span class="newb" data-i="plus"></span>
+        </div>
+        <div class="sb-list" id="sblist"></div>
+        <div class="sb-foot">
+          <div class="host"><span class="dot"></span><span data-en="Aliyun · Shanghai" data-zh="阿里云 · 上海">Aliyun · Shanghai</span><span data-i="updown"></span></div>
+          <span class="gearb" data-i="gear"></span>
+        </div>
+      </aside>
+
+      <section class="center">
+        <!-- Bot 聊天 -->
+        <div id="chatView" style="display:flex;flex-direction:column;flex:1;min-height:0">
+          <div class="topbar ctop">
+            <div class="title-cap" id="ctitle"></div>
+            <div class="agentcap"><img src="../../assets/agent-icons/claude.png">Claude Code<span data-i="updown"></span></div>
+            <div class="pend" id="pend"><i></i><span data-en="1 pending" data-zh="1 待确认">1 pending</span></div>
+            <span class="ib" data-i="shield"></span><span class="ib" data-i="list"></span><span class="ib" data-i="sidebarR"></span>
+          </div>
+          <div class="tl-scroll" id="tlScroll"><div class="tl" id="tl"></div></div>
+          <div class="bottom" id="bottom">
+            <div id="dockSlot"></div>
+            <div class="composer">
+              <span class="ib" data-i="clip"></span>
+              <div class="cin" id="cin" data-ph="Message Frog" data-ph-en="Message Frog" data-ph-zh="给 小蛙 发消息"></div>
+              <span class="send" id="send" data-i="arrowUp"></span>
+            </div>
+            <div class="hint" data-en="Enter to send · Shift+Enter for a new line · Esc to stop" data-zh="Enter 发送 · Shift+Enter 换行 · Esc 停止回复">Enter to send · Shift+Enter for a new line · Esc to stop</div>
+          </div>
+        </div>
+        <!-- Coding 画布 -->
+        <div id="codeView" style="display:none;flex-direction:column;flex:1;min-height:0">
+          <div class="topbar ctop">
+            <div class="title-cap"><img src="../../assets/agent-icons/claude.png" style="width:17px;height:17px;border-radius:4px;margin-left:4px"><span class="repo">frog-bot</span><span class="slash" style="color:var(--fg4);font-weight:400">/</span><span class="sess" data-en="Fix keyboard overlap" data-zh="修复登录页键盘遮挡">Fix keyboard overlap</span><span class="chipm">main</span></div>
+            <div class="modelcap" style="margin-left:auto"><span data-i="shield"></span><span data-en="Auto-approve" data-zh="自动审批">Auto-approve</span></div>
+            <div class="modelcap"><span data-en="Default model" data-zh="默认模型">Default model</span><span data-i="updown" style="font-size:8.5px;color:var(--fg4)"></span></div>
+            <span class="tokcap" id="tok">18k / 200k</span>
+            <span class="ib" data-i="squarePencil"></span>
+          </div>
+          <div class="cv-scroll" id="cvScroll"><div class="cv" id="cv"></div></div>
+          <div class="bottom" style="max-width:780px">
+            <div class="composer" style="border-radius:14px">
+              <span class="ib" data-i="slash"></span>
+              <div class="cin" id="ccin" data-ph="Coding prompt… (Return to send)" data-ph-en="Coding prompt… (Return to send)" data-ph-zh="输入 Coding 指令…（Return 发送）"></div>
+              <span class="send" data-i="arrowUp"></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="insp" id="insp"></aside>
+      <svg class="cursor" id="cursor" viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z" fill="#fff" stroke="#000" stroke-width="1.3" stroke-linejoin="round"/></svg>
+    </div>
+
+    <!-- ============ iPhone ============ -->
+    <div class="phone" id="phone">
+      <div class="screen" id="screen">
+        <div class="island"></div>
+        <div class="sbar"><span>9:41</span><span class="ic">
+          <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="#fff"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="#fff"/><rect x="10" y="3" width="3" height="9" rx="1" fill="#fff"/><rect x="15" y="0" width="3" height="12" rx="1" fill="#fff"/></svg>
+          <svg width="17" height="12" viewBox="0 0 17 12"><path d="M8.5 2.5a9 9 0 0 1 6.4 2.6l1.2-1.2A10.7 10.7 0 0 0 8.5.8 10.7 10.7 0 0 0 .9 3.9l1.2 1.2A9 9 0 0 1 8.5 2.5zm0 3.4a5.6 5.6 0 0 1 4 1.6l1.2-1.2a7.3 7.3 0 0 0-10.4 0l1.2 1.2a5.6 5.6 0 0 1 4-1.6zm0 3.4c.6 0 1.1.2 1.6.6L8.5 11.5 6.9 9.9c.5-.4 1-.6 1.6-.6z" fill="#fff"/></svg>
+          <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" stroke="rgba(255,255,255,.4)" fill="none"/><rect x="2" y="2" width="20" height="9" rx="2" fill="#fff"/><path d="M25 4.5v4c.8-.3 1.3-1.1 1.3-2s-.5-1.7-1.3-2z" fill="rgba(255,255,255,.4)"/></svg>
+        </span></div>
+        <div class="banner" id="banner"><img src="../../assets/frog.png"><div style="flex:1;min-width:0"><div class="bt"><b id="bnT"></b><span data-en="Now" data-zh="现在">Now</span></div><div class="bb" id="bnB"></div></div></div>
+        <div class="pv" id="pvHome">
+          <div class="ptabs" id="ptabs"></div>
+          <div class="plist" id="plist"></div>
+          <div id="pHomeBot" class="pbot"><span class="c48 glass" data-i="sliders"></span><div class="srch glass"><span data-i="search"></span><span data-en="Search" data-zh="搜索">Search</span></div><span class="c48 newc" data-i="plus"></span></div>
+        </div>
+        <div class="pv off-r" id="pvChat"></div>
+        <div class="home-ind"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section class="reel" id="features" aria-label="Core features" data-aria-en="Core features" data-aria-zh="核心功能">
+  <h2 data-en="Core features" data-zh="核心功能">Core features</h2>
+  <div class="reel-window">
+    <div class="reel-track">
+      <article class="reel-item"><div class="reel-n">01</div><h3 data-en="Personal assistant" data-zh="个人助理">Personal assistant</h3><p data-en="Runs things on a schedule, watches what you care about, handles personal affairs, and helps with development and operations." data-zh="定时完成任务，盯你关注的信息，管理个人事务，也能协助开发和运维。">Runs things on a schedule, watches what you care about, handles personal affairs, and helps with development and operations.</p></article>
+      <article class="reel-item"><div class="reel-n">02</div><h3 data-en="Long-term memory" data-zh="长期记忆">Long-term memory</h3><p data-en="Picks up your habits and preferences in conversation. The longer you use it, the more it feels like your own assistant." data-zh="在对话里积累你的习惯和偏好，用得越久，越像你自己的助理。">Picks up your habits and preferences in conversation. The longer you use it, the more it feels like your own assistant.</p></article>
+      <article class="reel-item"><div class="reel-n">03</div><h3 data-en="Multi-bot collaboration" data-zh="多 Bot 协同">Multi-bot collaboration</h3><p data-en="Bots work as peers on complex jobs. One can also be a secretary: assign tasks and plan the day." data-zh="Bot 之间对等协作，一起处理复杂任务。也可以当秘书，帮你分派任务、安排日程。">Bots work as peers on complex jobs. One can also be a secretary: assign tasks and plan the day.</p></article>
+      <article class="reel-item"><div class="reel-n">04</div><h3 data-en="Across devices" data-zh="跨设备">Across devices</h3><p data-en="Hand everyday work to the assistant from your phone, and get monitoring reports as they happen. Switch devices without losing memory or the collaboration." data-zh="手机上随时把日常交给助理，监控结果可以实时汇报。换设备也不会丢掉记忆和协作。">Hand everyday work to the assistant from your phone, and get monitoring reports as they happen. Switch devices without losing memory or the collaboration.</p></article>
+      <article class="reel-item"><div class="reel-n">05</div><h3 data-en="Keys and a direct line" data-zh="密钥与直连">Keys and a direct line</h3><p data-en="Third-party API keys stay in a vault. The AI can call them and cannot read the plaintext. The encrypted channel works out of the box, with no tunnel of your own to host, and you can still bring your own." data-zh="第三方 API 的密钥放在保险箱里，AI 只能调用，读不到明文。加密通道开箱即用，不必自己配内网穿透，也可以另外配置。">Third-party API keys stay in a vault. The AI can call them and cannot read the plaintext. The encrypted channel works out of the box, with no tunnel of your own to host, and you can still bring your own.</p></article>
+      <article class="reel-item"><div class="reel-n">06</div><h3 data-en="Coding mode" data-zh="Coding 模式">Coding mode</h3><p data-en="Skip the bot chat and code directly. Several agents can split the work — Claude on the frontend, Codex on the backend — through each vendor official CLI, from any device." data-zh="不想用 Bot 对话，可以直接 Coding。多 Agent 协同，比如 Claude 做前端、Codex 做后端，走各家官方 CLI，跨设备也能用。">Skip the bot chat and code directly. Several agents can split the work — Claude on the frontend, Codex on the backend — through each vendor official CLI, from any device.</p></article>
+      <article class="reel-item" aria-hidden="true"><div class="reel-n">01</div><h3 data-en="Personal assistant" data-zh="个人助理">Personal assistant</h3><p data-en="Runs things on a schedule, watches what you care about, handles personal affairs, and helps with development and operations." data-zh="定时完成任务，盯你关注的信息，管理个人事务，也能协助开发和运维。">Runs things on a schedule, watches what you care about, handles personal affairs, and helps with development and operations.</p></article>
+      <article class="reel-item" aria-hidden="true"><div class="reel-n">02</div><h3 data-en="Long-term memory" data-zh="长期记忆">Long-term memory</h3><p data-en="Picks up your habits and preferences in conversation. The longer you use it, the more it feels like your own assistant." data-zh="在对话里积累你的习惯和偏好，用得越久，越像你自己的助理。">Picks up your habits and preferences in conversation. The longer you use it, the more it feels like your own assistant.</p></article>
+      <article class="reel-item" aria-hidden="true"><div class="reel-n">03</div><h3 data-en="Multi-bot collaboration" data-zh="多 Bot 协同">Multi-bot collaboration</h3><p data-en="Bots work as peers on complex jobs. One can also be a secretary: assign tasks and plan the day." data-zh="Bot 之间对等协作，一起处理复杂任务。也可以当秘书，帮你分派任务、安排日程。">Bots work as peers on complex jobs. One can also be a secretary: assign tasks and plan the day.</p></article>
+      <article class="reel-item" aria-hidden="true"><div class="reel-n">04</div><h3 data-en="Across devices" data-zh="跨设备">Across devices</h3><p data-en="Hand everyday work to the assistant from your phone, and get monitoring reports as they happen. Switch devices without losing memory or the collaboration." data-zh="手机上随时把日常交给助理，监控结果可以实时汇报。换设备也不会丢掉记忆和协作。">Hand everyday work to the assistant from your phone, and get monitoring reports as they happen. Switch devices without losing memory or the collaboration.</p></article>
+      <article class="reel-item" aria-hidden="true"><div class="reel-n">05</div><h3 data-en="Keys and a direct line" data-zh="密钥与直连">Keys and a direct line</h3><p data-en="Third-party API keys stay in a vault. The AI can call them and cannot read the plaintext. The encrypted channel works out of the box, with no tunnel of your own to host, and you can still bring your own." data-zh="第三方 API 的密钥放在保险箱里，AI 只能调用，读不到明文。加密通道开箱即用，不必自己配内网穿透，也可以另外配置。">Third-party API keys stay in a vault. The AI can call them and cannot read the plaintext. The encrypted channel works out of the box, with no tunnel of your own to host, and you can still bring your own.</p></article>
+      <article class="reel-item" aria-hidden="true"><div class="reel-n">06</div><h3 data-en="Coding mode" data-zh="Coding 模式">Coding mode</h3><p data-en="Skip the bot chat and code directly. Several agents can split the work — Claude on the frontend, Codex on the backend — through each vendor official CLI, from any device." data-zh="不想用 Bot 对话，可以直接 Coding。多 Agent 协同，比如 Claude 做前端、Codex 做后端，走各家官方 CLI，跨设备也能用。">Skip the bot chat and code directly. Several agents can split the work — Claude on the frontend, Codex on the backend — through each vendor official CLI, from any device.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="arch" id="arch" aria-label="System architecture" data-aria-en="System architecture" data-aria-zh="系统架构">
+  <header class="arch-intro">
+    <div class="kicker" data-en="System Architecture" data-zh="系统架构">System Architecture</div>
+    <h2 data-en="One map, from your pocket to the kernel." data-zh="一张图，读懂从口袋到内核的每一站。">One map, from your pocket to the kernel.</h2>
+    <p data-en="One Go binary runs the multi-bot assistant and the remote coding desk. Native macOS and iOS clients connect over a zero-trust encrypted link. Read it left to right, the way the data flows." data-zh="纯 Go 单二进制守护进程，承载多 Bot 私人助理与远程 Coding 工作台；macOS / iOS 原生客户端经零信任加密链路接入。以下按数据流向，自左向右排布。">One Go binary runs the multi-bot assistant and the remote coding desk. Native macOS and iOS clients connect over a zero-trust encrypted link. Read it left to right, the way the data flows.</p>
+    <div class="stats">
+      <div><b class="num" data-n="16">00</b><span data-en="Stations" data-zh="站点">Stations</span></div>
+      <div><b class="num" data-n="3">00</b><span data-en="Trunk lines" data-zh="主干线路">Trunk lines</span></div>
+      <div><b class="num" data-n="7">00</b><span data-en="Official coding CLIs" data-zh="官方 Coding CLI">Official coding CLIs</span></div>
+      <div><b class="num" data-n="32">00</b><span data-en="Bot limit" data-zh="独立 Bot 上限">Bot limit</span></div>
+    </div>
+  </header>
+  <div class="arch-panel">
+    <div class="map-head">
+      <span>Fig. 1 — Data flows left to right</span>
+      <span class="sp"></span>
+      <span class="hint" data-en="Hover to highlight · Click a station for details · Ride a line below" data-zh="悬停高亮 · 点击站点查看详情 · 选择下方线路乘车">Hover to highlight · Click a station for details · Ride a line below</span>
+      <button type="button" id="archPause">Pause</button>
+    </div>
+    <div class="map-scroll"><svg id="archMap" viewBox="0 140 1720 680" role="img" aria-label="frog system map" data-aria-en="frog system map" data-aria-zh="frog 系统架构线路图"></svg></div>
+    <div class="lines" id="archLines"></div>
+    <div class="colophon"><span data-en="Left to right · one line is one complete flow" data-zh="自左向右 · 一条线是一条完整数据流">Left to right · one line is one complete flow</span><span data-en="frog-bot · self-hosted assistant" data-zh="frog-bot · 自托管个人助理">frog-bot · self-hosted assistant</span></div>
+  </div>
+  <aside class="sheet" id="archSheet"><button type="button" class="x" id="archSx">Close</button><div id="archSc"></div></aside>
+  <div class="pis" id="archPis"><div class="pis-in">
+    <div class="bullet" id="archPisB">1</div>
+    <div><div class="lbl" id="archPisL">Now arriving</div><div class="now" id="archPisN"></div></div>
+    <div class="msg" id="archPisM"></div>
+    <div class="dots" id="archPisD"></div>
+    <button type="button" class="stop" id="archPisX">Exit</button>
+  </div></div>
+</section>
+</main>
+
+<footer class="site-foot">
+  <div>
+    <a href="https://github.com/llc370219/frog-bot" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    <a href="https://t.me/+pKQYEaxzidU4ZjZh" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21.9 4.3 18.6 20c-.2 1-.9 1.3-1.8.8l-5-3.7-2.4 2.3c-.3.3-.5.5-1 .5l.4-5.1 9.3-8.4c.4-.4-.1-.6-.6-.2L6.3 13.1 1.4 11.6c-1-.3-1-1 .2-1.5L20.5 3.1c.9-.3 1.6.2 1.4 1.2z"/></svg>Telegram</a>
+    <a href="https://github.com/llc370219/frog-bot/releases/latest" target="_blank" rel="noopener" data-en="Download" data-zh="下载">Download</a>
+    <a href="https://github.com/llc370219/frog-bot/blob/main/LICENSE" target="_blank" rel="noopener">MIT</a>
+  </div>
+  <div data-en="frog runs on your own server or computer · The demo follows the real clients. The data is fictional." data-zh="frog 跑在你自己的服务器或电脑上 · 演示界面按客户端还原，数据均为虚构">frog runs on your own server or computer · The demo follows the real clients. The data is fictional.</div>
+</footer>
+
+<script>
+var FROG_LANG=(function(){
+  var q=new URLSearchParams(location.search).get('lang');
+  if(q==='zh'||q==='en') return q;
+  try{ if(localStorage.getItem('frog-lang')==='zh') return 'zh'; }catch(e){}
+  return 'en';
+})();
+var EN={
+  "小蛙": "Frog",
+  "运维助手": "Ops",
+  "日报 Bot": "Daily",
+  "写作搭子": "Writer",
+  "翻译官": "Translator",
+  "代码助手": "Coder",
+  "好的，已经记下了。明早 9 点提醒你。": "Noted. I'll remind you at 9 tomorrow morning.",
+  "服务器巡检正常，无告警。": "Server check is clean. No alerts.",
+  "已整理今天的 GitHub 动态…": "Today's GitHub activity is ready…",
+  "周报大纲已经放到 notes.md 了。": "The weekly outline is in notes.md.",
+  "这段译文更自然一些。": "This wording sounds more natural.",
+  "开始新对话…": "Start a new chat…",
+  "昨天": "Yesterday",
+  "星期二": "Tuesday",
+  "11月28日": "Nov 28",
+  "今天 · 12月3日": "Today · Dec 3",
+  "明天 · 12月4日": "Tomorrow · Dec 4",
+  "周六 · 12月5日": "Saturday · Dec 5",
+  "站会提醒": "Standup reminder",
+  "服务器巡检": "Server check",
+  "周报草稿": "Weekly draft",
+  "工作日": "Weekdays",
+  "每天": "Daily",
+  "每周五": "Fridays",
+  "暂无日程安排": "Nothing scheduled",
+  "置顶": "Pinned",
+  "最近": "Recent",
+  "日程": "Schedule",
+  "项目": "Projects",
+  "连接器": "Connectors",
+  "资料库": "Library",
+  "全部": "All",
+  "个人": "Personal",
+  "今天": "Today",
+  "目标与规划": "Goals",
+  "清空": "Clear",
+  "保存": "Save",
+  "文件树": "Files",
+  "项目列表": "Projects",
+  "1 改动": "1 change",
+  "2 改动": "2 changes",
+  "过滤文件名…": "Filter files…",
+  "搜索": "Search",
+  "搜索项目、Agent 或对话": "Search projects, agents, or chats",
+  "准备中…": "Preparing…",
+  "准备中": "Preparing",
+  "正在规划": "Planning",
+  "等你确认": "Needs you",
+  "允许执行这条命令吗？": "Allow this command?",
+  "高风险": "High risk",
+  "只放行这一条 · 参数变了要重新确认 · 10 分钟内不处理会自动拒绝": "This command only · Changed arguments ask again · Auto-deny after 10 minutes",
+  "拒绝": "Deny",
+  "本任务内都允许": "Allow for this task",
+  "允许一次": "Allow once",
+  "已批准一次": "Approved once",
+  "十二月": "December",
+  "3日": "3",
+  "复制": "Copy",
+  "现在": "Now",
+  "暂停": "Pause",
+  "继续": "Resume",
+  "关闭": "Close",
+  "退出": "Exit",
+  "多 Bot 对话": "Bots",
+  "后台任务": "Tasks",
+  "审批确认": "Approvals",
+  "定时自动化": "Schedule",
+  "Coding 工作台": "Coding",
+  "手机随身": "iPhone",
+  "每个 Bot 有自己的职责和头像，一句话一个气泡，像和朋友聊天一样自然。": "Each bot has its own job and avatar. One sentence, one bubble — as natural as texting a friend.",
+  "聊天层只负责派活，Agent 在后台执行，每一步都实时推到界面，你可以继续聊别的。": "Chat only hands off the work. The agent runs it in the background and streams every step, so you can keep talking.",
+  "每次危险操作都要你在卡片上点批准；批准只对这条命令、这组参数有效，聊天里说\"同意\"不算数。": "Every risky action waits for you to approve it on a card. Approval covers that command and those arguments. Saying “yes” in chat does not count.",
+  "用一句话创建定时计划：每天、每周或单次，到点自动派活，Mac 和手机上的日程同步出现。": "Create a schedule in one sentence: daily, weekly, or once. When it is time, the job runs, and the calendar shows up on Mac and iPhone together.",
+  "切到 Coding 模式：项目、Agent、会话三级树，无气泡的沉浸式画布，改动实时出现在文件树里。": "Switch to Coding: a tree of projects, agents, and sessions, a canvas without bubbles, and file-tree changes as they happen.",
+  "iPhone 原生客户端与 Mac 实时同步：通知一到，在手机上点一下就能批准，Mac 上同时更新。": "The iPhone app stays in sync with the Mac. When a notification arrives, approve it on the phone and the Mac updates with it.",
+  "昨天 18:20": "Yesterday 18:20",
+  "明天早上提醒我交周报": "Remind me tomorrow morning to turn in the weekly report",
+  "帮我看看服务器这周的磁盘占用，顺便总结一下趋势": "Check this week's disk usage on the server, and summarize the trend",
+  "正在回复…": "Replying…",
+  "正在执行 df -h…": "Running df -h…",
+  "正在查看 /var/log…": "Looking through /var/log…",
+  "新的 PR：fix(sse): 断线后按 Last-Event-ID 续传": "New PR: fix(sse): resume after disconnect with Last-Event-ID",
+  "这周磁盘占用从 61% 涨到了 68%。主要增长来自 /var/log，一周多了 9.2 GB。建议开启 logrotate 按天切割、保留 7 天。要我现在帮你配置吗？": "Disk usage rose from 61% to 68% this week. Most of that is /var/log, up 9.2 GB. Turn on logrotate, rotate daily, and keep 7 days. Want me to set that up?",
+  "要我现在帮你配置吗？": "Want me to set that up?",
+  "把 logrotate 配上，按天切割保留 7 天，然后验证一下": "Set up logrotate, rotate daily, keep 7 days, then verify it",
+  "好的，我拆成任务在后台做。你可以继续聊别的。": "I'll split this into a background task. You can keep chatting.",
+  "配置 logrotate 并验证": "Configure logrotate and verify",
+  "读取": "Read",
+  "查看目录": "List directory",
+  "写入": "Write",
+  "执行命令": "Run",
+  "已完成 · 用时 1 分 08 秒 · 5 步 · 改动 1 个文件": "Done · 1m 08s · 5 steps · 1 file changed",
+  "搞定了。旧日志每天 0 点切割，只保留最近 7 天。": "Done. Old logs rotate at midnight and only the last 7 days are kept.",
+  "清理一下 30 天前的旧日志": "Clean up logs older than 30 days",
+  "好，我先列出要删的文件。真正删除前会先问你。": "I'll list the files first. I'll ask before anything is deleted.",
+  "清理 30 天前的旧日志": "Clean up logs older than 30 days",
+  "删除 42 个文件": "Delete 42 files",
+  "1 个操作等你确认": "1 action needs you",
+  "有一个操作等你确认": "An action needs your approval",
+  "已完成 · 用时 41 秒 · 3 步 · 释放 9.2 GB": "Done · 41s · 3 steps · freed 9.2 GB",
+  "清理完成，删除了 42 个归档日志，释放 9.2 GB。": "Cleanup finished. 42 archived logs deleted, 9.2 GB freed.",
+  "清理完成，释放 9.2 GB。": "Cleanup finished. Freed 9.2 GB.",
+  "已整理今天的 GitHub 动态。新增 3 个 Issue、2 个 PR，详情见上方卡片。": "Today's GitHub activity is in. 3 new issues, 2 PRs. Details are in the card above.",
+  "以后每个工作日早上 9 点，帮我汇总 GitHub 上的新 Issue 和 PR": "On weekdays at 9:00, summarize new GitHub issues and PRs",
+  "已创建定时计划「GitHub 晨报」。每个工作日 09:00 自动执行，结果会发到这里。": "Schedule “GitHub morning digest” is on. It runs at 09:00 on weekdays and posts here.",
+  "GitHub 晨报": "GitHub morning digest",
+  "已创建定时计划「GitHub 晨报」": "Schedule “GitHub morning digest” is on",
+  "明早 9 点见。": "See you at 9 tomorrow.",
+  "修复登录页键盘遮挡": "Fix keyboard overlap",
+  "补充 E2EE 单元测试": "Add E2EE unit tests",
+  "2小时": "2h",
+  "重构 SSE 重连逻辑": "Rework SSE reconnect",
+  "12分": "12m",
+  "梳理当前项目结构": "Project structure",
+  "登录页在 iPad 上，底部按钮会被键盘挡住，修一下": "On iPad the login button sits under the keyboard. Fix it.",
+  "我先看一下登录页的布局代码，再定位键盘弹出时的安全区处理。": "I'll read the login layout, then find how the safe area is handled when the keyboard opens.",
+  "已修复：底部按钮改用 safeAreaInset 固定在键盘上方，原来全屏的 ignoresSafeArea 只保留顶部。24 项测试全部通过。": "Fixed. The bottom buttons use safeAreaInset so they stay above the keyboard, and ignoresSafeArea only applies to the top. All 24 tests passed.",
+  "把 nginx 升级到 1.27，配置先备份": "Upgrade nginx to 1.27, and back up the config first",
+  "收到，我建个任务来做。升级时会先问你。": "Got it. I'll make a task, and I'll ask before the upgrade.",
+  "升级 nginx 到 1.27": "Upgrade nginx to 1.27",
+  "安装软件包": "Install a package",
+  "发消息给 运维助手": "Message Ops",
+  "正在执行命令 · 已做 1 步": "Running command · 1 step done",
+  "已完成 · 用时 2 分 05 秒 · 3 步": "Done · 2m 05s · 3 steps",
+  "nginx 已升级到 1.27.3，配置检查通过。": "nginx is now 1.27.3, and the config check passed.",
+  "1. 每周检查服务器磁盘与证书过期\n2. 日志统一保留 7 天，按天切割\n3. 12 月底前完成 nginx 迁移到 1.27": "1. Check server disk and certificate expiry every week\n2. Keep logs for 7 days, rotated daily\n3. Finish the nginx move to 1.27 by the end of December",
+  "Bot 会维护这里的目标与规划清单，你随时可改": "The bot keeps this goal list. You can edit it any time",
+  "macOS 桌面端": "macOS",
+  "macOS 原生桌面端": "Native macOS app",
+  "iOS 移动端": "iOS",
+  "iOS 原生移动端": "Native iOS app",
+  "本机直连": "Local",
+  "127.0.0.1 · 免登录": "127.0.0.1 · no login",
+  "127.0.0.1 · 本机免登录": "127.0.0.1 · no login on this machine",
+  "服务器模式": "Server",
+  "HTTPS / WSS · 账号密码登录": "HTTPS / WSS · password login",
+  "E2EE 加密隧道": "E2EE",
+  "ModeE2EE 加密隧道": "ModeE2EE tunnel",
+  "FrogBox 隧道": "FrogBox",
+  "FrogBox 进程内隧道": "In-process FrogBox tunnel",
+  "iOS 免 NetworkExtension": "iOS, no NetworkExtension",
+  "统一 API 网关": "Gateway",
+  "agy.Hub 工作台": "agy.Hub",
+  "agy.Hub 远程 Coding 工作台": "agy.Hub remote coding desk",
+  "7 款官方 CLI": "7 official CLIs",
+  "CLI 并行调度池": "CLI pool",
+  "clipool 并行调度池": "clipool scheduler",
+  "Worktree 并行": "Parallel worktrees",
+  "多 Agent 黑盒流水线": "Multi-agent pipeline",
+  "快聊天编排层": "Chat",
+  "① 快聊天编排层": "① Fast chat layer",
+  "API ｜ CLI 纯大脑": "API ｜ CLI brain",
+  "API 模型大脑 ｜ CLI 纯大脑（Loopback MCP）": "API brain ｜ CLI brain (loopback MCP)",
+  "确定性监工层": "Supervisor",
+  "② 确定性监工层": "② Deterministic supervisor",
+  "0 Token 状态机": "0-token state machine",
+  "纯 Go 状态机 · 0 Token": "Pure Go state machine · 0 tokens",
+  "OneFrog 执行引擎": "OneFrog",
+  "③ OneFrog 执行引擎": "③ OneFrog engine",
+  "压缩 · 4 级审批": "Compact · 4-level approval",
+  "零框架依赖的自研 Agent 内核": "An agent kernel with no framework",
+  "Hermes 记忆": "Hermes",
+  "Hermes 五层记忆": "Hermes five-layer memory",
+  "冻结前缀 · FTS5": "Frozen prefix · FTS5",
+  "100% 保住 Prompt Cache": "Keeps the prompt cache intact",
+  "值守器官 · 调度": "Organs",
+  "24h 值守器官 & 调度器": "24h organs and scheduler",
+  "0MB 浏览器 · IMAP": "0MB browser · IMAP",
+  "平时 0 内存 · 0 Token": "Idle at 0 memory · 0 tokens",
+  "跨机协同 · 推送": "Mesh",
+  "跨机协同 & 离线推送": "Mesh and offline push",
+  "FrogLink · 5 路推送": "FrogLink · 5 push paths",
+  "四层 Bot 协作网络": "Four layers of bot collaboration",
+  "纵深安全底座": "Security",
+  "从内核到字节流的五道防线": "Five lines of defense, from the kernel to the byte stream",
+  "DEFENSE IN DEPTH · 纵深安全底座": "DEFENSE IN DEPTH",
+  "A · 客户端": "A · Clients",
+  "B · 接入层": "B · Ingress",
+  "C · CODING 中枢": "C · Coding",
+  "D · BOT 三层引擎": "D · Bot engine",
+  "E · V2 内核": "E · Runtime",
+  "Zone A · 客户端": "Zone A · Clients",
+  "Zone B · 接入层": "Zone B · Ingress",
+  "Interchange · 网关": "Interchange · Gateway",
+  "Zone C · Coding 中枢": "Zone C · Coding hub",
+  "Zone D · Bot 引擎": "Zone D · Bot engine",
+  "Zone E · V2 微内核": "Zone E · V2 kernel",
+  "Terminus · 安全底座": "Terminus · Security",
+  "污点追踪": "Taint tracking",
+  "零明文安全网关": "Zero-plaintext gate",
+  "frog-exec 盲执行": "frog-exec blind",
+  "Vault 多编码脱敏": "Vault redaction",
+  "Landlock 沙箱": "Landlock sandbox",
+  "rootd 独立提权": "rootd elevation",
+  "乘坐此线": "Ride this line",
+  "主干线路 · 一条完整数据流": "Trunk line · one complete data flow",
+  "结构依赖 · 模块间调用": "Structural link · calls between modules",
+  "站点 · 主干线路经过": "Station · a trunk line stops here",
+  "支线站 · 仅结构依赖": "Branch stop · structural only",
+  "换乘站 · 多条线路交汇": "Interchange · several lines meet",
+  "相邻站点 · Connections": "Connections",
+  "即将出发": "Departing",
+  "列车即将出发 —— ": "Departing — ",
+  "Terminus · 终点站": "Terminus",
+  "远程派单线": "Remote Dispatch",
+  "Coding 接力线": "Coding Relay",
+  "协同与污点线": "Mesh & Taint",
+  "iOS 扫码连接，为本次会话生成临时 X25519 密钥": "iOS connects with a QR code and makes a temporary X25519 key for this session",
+  "端到端加密隧道：局域网 600ms 竞速，或经零知识盲中继穿透": "Encrypted tunnel: a 600ms LAN race, or a zero-knowledge blind relay",
+  "抵达统一 API 网关，SSE 支持断线 Last-Event-ID 续传": "Arrives at the API gateway. SSE resumes with Last-Event-ID",
+  "聊天层先回一句“好，我去做”，同时派发后台任务": "Chat replies “On it” and dispatches a background task",
+  "监工入队并分配并发槽位，可随时在安全点暂停": "The supervisor queues it, takes a concurrency slot, and can pause at a safe point",
+  "OneFrog 多步执行 shell 与文件修改，32k 自动压缩上下文": "OneFrog runs shell and file edits, and compacts context at 32k",
+  "每一步经过 Landlock 沙箱、分级审批与密钥多编码脱敏": "Every step goes through a Landlock sandbox, graded approval, and secret redaction",
+  "Mac 启动即扫描 8080–8089，自动发现本机实例": "On launch, Mac scans 8080–8089 and finds the local instance",
+  "127.0.0.1 免登录直连，Host 校验阻断 DNS 重绑定": "Direct 127.0.0.1 with no login. Host checks block DNS rebinding",
+  "进入 /api/agy 远程 Coding 工作台": "Enters the /api/agy remote coding desk",
+  "接力终端里没跑完的 Claude Code 原生会话，--resume 续聊": "Resumes the Claude Code session still open in the terminal",
+  "派出 Worktree 并行分支：Codex 写代码，Grok 交叉审 Diff": "Sends parallel worktree branches: Codex writes, Grok reviews the diff",
+  "bwrap + Landlock 三层隔离，合并冲突自动回滚": "bwrap plus Landlock isolation. Merge conflicts roll back",
+  "Mac 以服务器模式连接远端主机": "Mac connects to a remote host in server mode",
+  "HTTPS 会话登录，单 IP 指数封禁 + 全局熔断": "HTTPS login, a per-IP exponential ban, and a global circuit breaker",
+  "/api/v2/ws 单一玻璃面板，多路复用控制帧": "/api/v2/ws is one glass pane that multiplexes control frames",
+  "Bot 读到外部邮件 / 网页，当前上下文被打上污点": "The bot reads external mail or a page, and the context is tainted",
+  "尝试跨服派单，污点溯源链随加密信封一同传递": "A cross-server handoff carries the taint chain inside the encrypted envelope",
+  "安全网关拦截高危外发，强制人工确认并推送到手机": "The security gateway blocks a risky send, requires approval, and pushes it to the phone",
+  "无边框同心交通灯窗口，左 / 中 / 右三栏可拖拽并记忆宽度": "Borderless window with traffic lights. Left, center, and right columns drag and remember their width",
+  "启动并发扫描 127.0.0.1:8080–8089，自动接入本机实例": "On launch, scans 127.0.0.1:8080–8089 and connects to the local instance",
+  "Bot 模式：分句流式气泡、审批 / 密钥卡片、TaskDock 任务托盘": "Bot mode: streamed sentence bubbles, approval and secret cards, and a TaskDock tray",
+  "Coding 模式：去气泡 IDE 文档流，follow_up 排队 + steer 闪电抢占": "Coding mode: a document flow without bubbles, a follow_up queue, and steer to jump the line",
+  "⌘1 / ⌘2 切换模式、⌘K 资料库、⌘J 调度器等 16 组快捷键": "⌘1 / ⌘2 switch modes, ⌘K opens the library, ⌘J the scheduler — 16 shortcuts",
+  "Sparkle Ed25519 签名自动更新，未签名构建回退 GitHub Release": "Sparkle auto-update with an Ed25519 signature. Unsigned builds fall back to the GitHub release",
+  "本地缓存 0ms 冷启动，离线 Outbox + 3-Way CRDT 冲突合并": "Local cache, a cold start with no wait, an offline outbox, and 3-way CRDT merge",
+  "相机扫码 / 剪贴板识别 froge2ee:// 一键连接": "Scan a QR code, or recognize froge2ee:// on the clipboard, to connect",
+  "弹簧伸展四胶囊导航：Bot / Coding / 日程 / 项目": "Four springy capsules: Bot, Coding, Schedule, Projects",
+  "原位长按气泡浮层：表情回应、引用回复、单句复制": "Long-press a bubble in place: react, quote, or copy that sentence",
+  "连点版本号 7 次解锁原生 SSH：Keychain + Face ID + TOFU 指纹": "Tap the version 7 times for native SSH: Keychain, Face ID, and a TOFU fingerprint",
+  "手机 Safari 回传 localhost 回调，完成远端 VPS 的官方 CLI 登录": "Mobile Safari returns the localhost callback so an official CLI can sign in on a remote VPS",
+  "默认只监听 127.0.0.1:8080，端口占用自动顺延到 8099": "Listens only on 127.0.0.1:8080, and walks the port up to 8099 if it is taken",
+  "强校验 Host，阻断浏览器 DNS 重绑定攻击": "Checks Host strictly and blocks DNS rebinding",
+  "拦截跨站 Origin / Sec-Fetch-Site 写请求，防止网页偷点“批准”": "Blocks cross-site writes from Origin and Sec-Fetch-Site, so a web page cannot click Approve for you",
+  "全部响应附带 X-Frame-Options: DENY": "Every response sends X-Frame-Options: DENY",
+  "首次启动生成随机初始密码，终端只显示一次": "The first launch generates a random password and shows it once in the terminal",
+  "HMAC-SHA256 签名 Cookie，HttpOnly + SameSite=Strict": "HMAC-SHA256 cookies, HttpOnly and SameSite=Strict",
+  "单 IP 指数封禁（1 分钟起至 1 小时）+ 全局 15 分钟熔断": "Per-IP exponential ban, from 1 minute up to 1 hour, plus a 15-minute global breaker",
+  "改密后所有 HTTP / SSE / WS 长连接 1 秒内断开": "After a password change, HTTP, SSE, and WebSocket connections drop within a second",
+  "每次连接生成临时 X25519 密钥，具备前向安全性": "Each connection makes a temporary X25519 key, with forward secrecy",
+  "单条 WSS 多路复用 HTTP / SSE / 内嵌 WebSocket": "One WSS multiplexes HTTP, SSE, and an inner WebSocket",
+  "600ms 局域网直连探测，失败秒切 443 盲中继": "A 600ms LAN probe, then a fast fallback to a blind relay on 443",
+  "Cloudflare Durable Objects 休眠 + 边缘自动 pong，待机零计费": "Cloudflare Durable Objects sleep, the edge answers pongs, and idle time is not billed",
+  "10 分钟一次性配对码，可按设备吊销": "A 10-minute one-time pairing code, revocable per device",
+  "隧道内只允许访问 frog.internal 与局域网，杜绝开放跳板": "Inside the tunnel only frog.internal and the LAN are reachable. It is not an open proxy",
+  "CGo 编译为 xcframework，内存硬上限 48MB": "Built with CGo as an xcframework, hard-capped at 48MB",
+  "本地回环代理只注入 App 自己的 URLSession，不抢系统 VPN": "The loopback proxy is injected only into the app URLSession. It does not take over the system VPN",
+  "REALITY：模拟 Chrome TLS 指纹，主动探测流量回源 apple.com": "REALITY mimics a Chrome TLS fingerprint. Active probes are sent back to apple.com",
+  "P2P：ChaCha20-Poly1305 + 自研 SACK-ARQ + yamux 多路复用": "P2P: ChaCha20-Poly1305, a SACK-ARQ, and yamux multiplexing",
+  "Wi-Fi ↔ 5G 切网不断流，1.2 秒未打通自动走 TLS 中继兜底": "Wi-Fi to 5G handoff stays up. If it is not connected in 1.2s, a TLS relay takes over",
+  "SSE 支持 Last-Event-ID 断线补发，20 秒心跳保活": "SSE replays from Last-Event-ID after a drop, with a 20-second heartbeat",
+  "/api/v2/ws 单一玻璃面板：审批、过验证、CLI 日志、跨服漫游": "/api/v2/ws is one glass pane: approvals, captcha, CLI logs, and cross-server roaming",
+  "/api/bots/{id}/… 路由到对应 Bot 运行时": "/api/bots/{id}/… routes to that bot runtime",
+  "127.0.0.1 随机端口 + Bearer Token 控制通道，供 frog CLI 管理": "A random 127.0.0.1 port and a bearer token, so the frog CLI can manage it",
+  "自动扫描 ~/.claude、~/.codex 历史会话，手机上直接 --resume 续聊": "Scans ~/.claude and ~/.codex history so a phone can --resume the chat",
+  "繁忙时支持 follow_up 排队与 steer 抢占打断": "When busy, follow_up waits in line and steer can cut in",
+  "远程目录浏览，Git 状态向上聚合，多 Worktree 秒切": "Browse remote directories, roll Git status upward, and switch worktrees immediately",
+  "CLI 交互式权限请求实时推送到客户端审批": "Interactive CLI permission prompts are pushed to the client for approval",
+  "worktree=true 独立分支并行写入，同一仓库互不踩踏": "worktree=true writes parallel branches so agents do not step on the same repo",
+  "target_task_id 自动附带 Diff，异构 CLI 交叉审查": "target_task_id attaches the diff so different CLIs can review each other",
+  "合并冲突自动 git merge --abort，主分支始终干净": "A merge conflict runs git merge --abort, so the main branch stays clean",
+  "输出嗅探 + 本地活跃度 + 滑动窗口，三路被动感知配额": "Output sniffing, local activity, and a sliding window sense quota without asking",
+  "bwrap → UID 降权 → Landlock 三层进程隔离": "Three layers of process isolation: bwrap, then a lower UID, then Landlock",
+  "工具调用前的那句话即时落盘推送，体感零等待": "The sentence before a tool call is saved and pushed immediately",
+  "CLI 纯大脑：agy / claude 剥离本地写权限，只能调用 frog_* MCP 工具": "CLI as a pure brain: agy and claude lose local writes and can only call frog_* MCP tools",
+  "单会话满 40 轮自动轮转，可开启失败回退 API": "A session rolls over after 40 turns, with an optional fallback to the API",
+  "“停 / stop / 取消”由正则直接拦截，不经过模型": "“停 / stop / 取消” is caught by a regex and never sent to the model",
+  "块状滑动历史窗口，动态简报贴近用户输入，最大化 Prompt Cache": "History slides in blocks, a short brief sits next to the latest input, and the prompt cache stays warm",
+  "排队、待办挂起、插队置顶、运行中插话补充": "Queue, park a to-do, pin to the front, or add a note while it is running",
+  "暂停时等当前工具跑完再存检查点，绝不半路强杀": "Pause waits for the current tool, then saves a checkpoint. It does not kill mid-call",
+  "12 分钟无进展自动判定卡死并如实汇报": "Twelve minutes with no progress is reported as stuck",
+  "重启后运行中任务转为 paused，并发卡片询问是否继续": "After a restart, a running task becomes paused and a card asks whether to continue",
+  "全局并发槽位跨 Bot 公平排队唤醒": "One global pool of slots, shared fairly across bots",
+  "流式推理，<think> / reasoning 分离展示且不回灌上下文": "Streams reasoning. <think> and reasoning are shown apart and are not fed back into context",
+  "内置 read / write / edit / grep / shell / run_as_root": "Built in: read, write, edit, grep, shell, and run_as_root",
+  "防软链逃逸路径解析，Shell 进程组级超时连根清剿": "Path checks block symlink escapes. A shell timeout kills the whole process group",
+  "压缩时保证工具调用与结果不被拆散，失败降级机械摘要": "Compaction keeps a tool call and its result together. If it fails, a mechanical summary is used",
+  "审批记录按参数 SHA-256 绑定，支持 once / session 两种范围": "Approvals are bound to a SHA-256 of the arguments, for once or for the session",
+  "SOUL / USER / MEMORY / 技能索引冻结为字节级一致的前缀": "SOUL, USER, MEMORY, and the skill index are frozen as a byte-identical prefix",
+  "USER.md 1400 字 + MEMORY.md 2200 字，条目寻址原子增删": "USER.md holds 1,400 characters and MEMORY.md 2,200, with atomic add and delete by entry",
+  "FOCUS.md 600 字挂在上下文尾部，改完下一句立即生效": "FOCUS.md holds 600 characters at the end of context and applies on the next turn",
+  "纯 Go SQLite FTS5 trigram 中文 BM25 归档检索": "Pure Go SQLite FTS5 trigram search, with BM25, including Chinese archives",
+  "超过 1200 字的输出自动落盘为指针，按行局部读取": "Output over 1,200 characters is stored as a pointer and read back by line",
+  "专属资料库最多 500 篇 + 可自演进的 SKILL.md": "A private library of up to 500 notes, plus a SKILL.md that can revise itself",
+  "墙上时钟调度：防回拨、迟到宽限、崩溃后绝不盲目重跑": "Wall-clock schedules resist clock rollback, allow a late window, and do not blindly rerun after a crash",
+  "浏览器闲置即回收，Proxy 守卫禁止脚本导出 Cookie": "An idle browser is reclaimed. A proxy guard stops scripts from exporting cookies",
+  "遇到验证码挂起永不过期，有空时实时推流拖滑块": "A captcha parks the task with no timeout, then streams the slider when you are free",
+  "页面改版自动派 Coding CLI 修脚本自愈": "If a page changes, a coding CLI is sent to repair the script",
+  "随机抖动 Cron + 早晚简报 + 两级漏斗邮件监听": "Jittered cron, morning and evening briefs, and a two-stage mail watcher",
+  "同机异步收件箱，Hop ≤ 2 杜绝互相客套死循环": "An async inbox on the same machine. Hop ≤ 2 stops bots from looping on politeness",
+  "V1 对等设备网 / 客户端在线邮差中继": "A V1 peer network, and an online client that relays like a courier",
+  "FrogLink：Ed25519 + X25519 加密网格，公网节点只做盲转发": "FrogLink: an Ed25519 and X25519 mesh. Public nodes only forward blindly",
+  "跨服派单自动携带污点溯源链": "A cross-server handoff carries the taint chain",
+  "Telegram / Bark / UnifiedPush / FCM / Webhook 离线唤醒": "Telegram, Bark, UnifiedPush, FCM, and Webhook can wake a device that is offline",
+  "外部输入打污点，记忆 / 定时 / 技能写入强制人工确认": "External input is tainted. Writes to memory, schedules, and skills need a person",
+  "六层零明文安全网关，密钥首次外发到新域名必须弹窗": "A six-layer gateway with no plaintext. The first send of a secret to a new domain must pop a prompt",
+  "模型与 CLI 只见 {{secret://name}}，执行瞬间才注入": "Models and CLIs only see {{secret://name}}. The value is injected at the moment of execution",
+  "脱敏覆盖明文、URL / Hex / Base64、偏移拼接与首尾片段": "Redaction covers plaintext, URL, hex, and Base64 encodings, plus splices and end fragments",
+  "Landlock 反向树裁剪，data/ 成为内核级黑洞": "Landlock prunes the tree in reverse, and data/ is a kernel-level black hole",
+  "rootd 校验 SO_PEERCRED MainPID，每条 root 命令一次性令牌": "rootd checks SO_PEERCRED MainPID. Each root command gets a one-time token"
+};
+function tr(s){
+  if(s==null) return s;
+  if(FROG_LANG!=='en') return s;
+  return Object.prototype.hasOwnProperty.call(EN,s)?EN[s]:s;
+}
+function applyStatic(){
+  document.documentElement.lang=FROG_LANG==='zh'?'zh-CN':'en';
+  document.querySelectorAll('[data-en][data-zh]').forEach(function(el){
+    el.textContent=FROG_LANG==='zh'?el.getAttribute('data-zh'):el.getAttribute('data-en');
+  });
+  document.querySelectorAll('[data-aria-en]').forEach(function(el){
+    el.setAttribute('aria-label', FROG_LANG==='zh'?el.getAttribute('data-aria-zh'):el.getAttribute('data-aria-en'));
+  });
+  document.querySelectorAll('[data-ph-en]').forEach(function(el){
+    el.dataset.ph=FROG_LANG==='zh'?el.getAttribute('data-ph-zh'):el.getAttribute('data-ph-en');
+  });
+  document.title=FROG_LANG==='zh'?'frog — 自托管的 AI 个人助理':'frog — a self-hosted AI personal assistant';
+  var meta=document.querySelector('meta[name="description"]');
+  if(meta) meta.setAttribute('content', FROG_LANG==='zh'
+    ?'frogbot 是一套自托管的 AI 个人助理工作系统，可以让您的服务器或家用电脑变成 24 小时全天候私人助理。'
+    :'frogbot is a self-hosted AI personal assistant. It turns your server or home computer into a private assistant that is on around the clock.');
+  var enB=document.getElementById('langEn'), zhB=document.getElementById('langZh');
+  if(enB) enB.classList.toggle('on', FROG_LANG!=='zh');
+  if(zhB) zhB.classList.toggle('on', FROG_LANG==='zh');
+}
+function frogSetLang(next){
+  next=next==='zh'?'zh':'en';
+  if(next===FROG_LANG) return;
+  FROG_LANG=next;
+  try{ localStorage.setItem('frog-lang', FROG_LANG);}catch(e){}
+  applyStatic();
+  if(window.frogOnLang) window.frogOnLang();
+}
+document.getElementById('langEn').onclick=function(){frogSetLang('en')};
+document.getElementById('langZh').onclick=function(){frogSetLang('zh')};
+applyStatic();
+</script>
+<script>
+const COPY_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>';
+document.querySelectorAll('.os button').forEach(btn=>{
+  btn.onclick=()=>{
+    document.querySelectorAll('.os button').forEach(b=>b.classList.toggle('on', b===btn));
+    document.getElementById('installCmd').textContent=btn.dataset.cmd;
+    const copy=document.querySelector('#install .copy');
+    if(copy) copy.innerHTML=COPY_ICON;
+  };
+});
+document.querySelectorAll('.copy').forEach(btn=>{
+  btn.onclick=async()=>{
+    const text=btn.closest('.install-line').querySelector('code').textContent;
+    try{
+      await navigator.clipboard.writeText(text);
+    }catch{
+      const ta=document.createElement('textarea');
+      ta.value=text; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove();
+    }
+    btn.textContent='✓';
+    setTimeout(()=>{btn.innerHTML=COPY_ICON},1400);
+  };
+});
+</script>
+
+<script>
+/* ================= 图标（SF Symbols 的线性近似） ================= */
+const ICONS={
+  search:'<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  sliders:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  sidebarL:'<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9 4.5v15"/>',
+  sidebarR:'<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M15 4.5v15"/>',
+  chevL:'<path d="m14.5 6-6 6 6 6"/>',chevR:'<path d="m9.5 6 6 6-6 6"/>',chevD:'<path d="m6 9.5 6 6 6-6"/>',chevU:'<path d="m6 14.5 6-6 6 6"/>',
+  updown:'<path d="m7.5 9.5 4.5-4.5 4.5 4.5M7.5 14.5l4.5 4.5 4.5-4.5"/>',
+  bubbles:'<path d="M15 9.5C15 6.5 12.3 4 9 4S3 6.5 3 9.5c0 1.3.5 2.5 1.3 3.4L4 16l3-1.1c.6.2 1.3.3 2 .3 3.3 0 6-2.5 6-5.7z"/><path d="M17.6 9.3c2 .7 3.4 2.5 3.4 4.5 0 1-.3 1.9-.9 2.7l.4 2.6-2.6-.9c-.6.2-1.2.3-1.9.3-1.9 0-3.6-.8-4.6-2.1"/>',
+  code:'<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5"/>',
+  calendar:'<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  shield:'<path d="M12 3 5 6v5.5c0 4.3 3 7.9 7 9.5 4-1.6 7-5.2 7-9.5V6z"/>',
+  shieldEx:'<path d="M12 3 5 6v5.5c0 4.3 3 7.9 7 9.5 4-1.6 7-5.2 7-9.5V6z"/><path d="M12 8.5v4.5M12 16.2v.3"/>',
+  shieldCk:'<path d="M12 3 5 6v5.5c0 4.3 3 7.9 7 9.5 4-1.6 7-5.2 7-9.5V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>',
+  list:'<path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.5" cy="6.5" r=".8"/><circle cx="4.5" cy="12" r=".8"/><circle cx="4.5" cy="17.5" r=".8"/>',
+  clip:'<path d="m20 11.5-7.6 7.6a5 5 0 0 1-7.1-7.1l7.9-7.9a3.3 3.3 0 0 1 4.7 4.7l-7.9 7.9a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3"/>',
+  arrowUp:'<path d="M12 19V5.5M6 11l6-6 6 6"/>',
+  check:'<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  x:'<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  folder:'<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z"/>',
+  terminal:'<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/>',
+  doc:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h5"/>',
+  pencil:'<path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12"/><path d="M18.5 3.5l2 2L13 13l-3 1 1-3z"/>',
+  squarePencil:'<path d="M12 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V12"/><path d="M18.5 3.5l2 2L13 13l-3 1 1-3z"/>',
+  brain:'<path d="M9.5 4.5A2.5 2.5 0 0 0 7 7a2.8 2.8 0 0 0-2 4.6A2.8 2.8 0 0 0 7 16.5a2.6 2.6 0 0 0 5 1V6.5a2.1 2.1 0 0 0-2.5-2zM14.5 4.5A2.5 2.5 0 0 1 17 7a2.8 2.8 0 0 1 2 4.6 2.8 2.8 0 0 1-2 4.9 2.6 2.6 0 0 1-5 1"/>',
+  books:'<path d="M5 4.5h3v15H5zM10.5 4.5h3v15h-3zM16 5.2l2.9-.8 3 14.4-2.9.8z"/>',
+  plug:'<path d="M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21"/>',
+  refresh:'<path d="M20 12a8 8 0 1 1-2.4-5.7M20 4.5V9h-4.5"/>',
+  stop:'<rect x="7" y="7" width="10" height="10" rx="2"/>',
+  pause:'<path d="M9 6v12M15 6v12"/>',
+  branch:'<circle cx="6.5" cy="5.5" r="2"/><circle cx="6.5" cy="18.5" r="2"/><circle cx="17.5" cy="7.5" r="2"/><path d="M6.5 7.5v9M17.5 9.5c0 4-5 3.5-10 7"/>',
+  checklist:'<path d="m4 7 2 2 3.5-3.5M4 15.5l2 2 3.5-3.5M13 7.5h7M13 16h7"/>',
+  message:'<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>',
+  menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+  bell:'<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20.5a2 2 0 0 0 4 0"/>',
+  slash:'<circle cx="12" cy="12" r="9"/><path d="m14.5 7.5-5 9"/>',
+  copy:'<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  file:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+  hourglass:'<path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9"/>',
+};
+const ic=(n,style='')=>`<svg class="i" viewBox="0 0 24 24" ${style?`style="${style}"`:''}>${ICONS[n]||''}</svg>`;
+const hydrate=(root=document)=>root.querySelectorAll('[data-i]').forEach(e=>{if(!e.querySelector('svg.i'))e.insertAdjacentHTML('afterbegin',ic(e.dataset.i))});
+
+/* ================= 工具 ================= */
+const $=id=>document.getElementById(id);
+const h=(html)=>{const t=document.createElement('template');t.innerHTML=html.trim();hydrate(t.content);return t.content.firstElementChild};
+const avSrc=n=>`../../assets/bot-avatars/avatar-${String(n).padStart(3,'0')}.webp`;
+const avatar=(n,size,status='')=>`<div class="av" style="width:${size}px;height:${size}px"><img src="${avSrc(n)}" alt="">${status}</div>`;
+let epoch=0, intervals=[];
+const sleep=ms=>{const e=epoch;return new Promise((res,rej)=>setTimeout(()=>e===epoch?res():rej('cancel'),ms))};
+const every=(fn,ms)=>{const id=setInterval(fn,ms);intervals.push(id);return id};
+const fmtDur=s=>FROG_LANG==='zh'
+  ?(s<60?`${s} 秒`:`${Math.floor(s/60)} 分 ${String(s%60).padStart(2,'0')} 秒`)
+  :(s<60?`${s}s`:`${Math.floor(s/60)}m ${String(s%60).padStart(2,'0')}s`);
+const taskRun=name=>FROG_LANG==='zh'?'正在执行：'+name:'Running: '+name;
+const taskDone=name=>FROG_LANG==='zh'?`任务「${name}」完成了`:`“${name}” is done`;
+const dockRight=(steps,secs)=>{const clock=`0:${String(secs).padStart(2,'0')}`;return FROG_LANG==='zh'?`已做 ${steps} 步 · ${clock}`:`${steps} steps · ${clock}`};
+
+/* ================= 数据 ================= */
+const BOT_INIT={
+  frog:  {name:'小蛙',av:1,  pin:true, sub:'好的，已经记下了。明早 9 点提醒你。',time:'14:32'},
+  ops:   {name:'运维助手',av:12, pin:true, sub:'服务器巡检正常，无告警。',time:'14:00'},
+  daily: {name:'日报 Bot',av:78, sub:'已整理今天的 GitHub 动态…',time:'09:00',unread:3},
+  writer:{name:'写作搭子',av:45, sub:'周报大纲已经放到 notes.md 了。',time:'昨天'},
+  trans: {name:'翻译官',av:120,sub:'这段译文更自然一些。',time:'星期二'},
+  coder: {name:'代码助手',av:150,sub:'开始新对话…',time:'11月28日'},
+};
+let BOTS={}, selBot='frog', phoneMode='bot';
+const SCHED_INIT=()=>[
+  {day:'今天 · 12月3日',today:true,items:[
+    {t:'站会提醒',p:true,time:'10:00–10:15',d:'15m',rep:'工作日'},
+    {t:'服务器巡检',bot:'ops',time:'14:00–14:10',d:'10m',rep:'每天',on:true}]},
+  {day:'明天 · 12月4日',items:[{t:'周报草稿',bot:'writer',time:'17:30–18:00',d:'30m',rep:'每周五',on:true}]},
+  {day:'周六 · 12月5日',items:[]},
+];
+let SCHED=SCHED_INIT();
+
+/* ================= 渲染：左栏 & 手机列表（同一份状态，演示多端同步） ================= */
+function statusHtml(b){
+  if(b.approval) return '<span class="st stap">!</span>';
+  if(b.working)  return '<span class="st work"></span>';
+  return '';
+}
+function rowInner(id,b,phone){
+  const tone=b.tone?`tone-${b.tone}`:'';
+  return `${avatar(b.av,phone?46:38,statusHtml(b))}
+    <div class="meta"><div class="l1"><span class="nm">${tr(b.name)}</span><span class="tm">${tr(b.time)}</span></div>
+    <div class="l2"><span class="sub ${tone}">${tr(b.sub)}</span>${b.unread?`<span class="badge">${b.unread}</span>`:''}</div></div>`;
+}
+function renderLists(){
+  const ids=Object.keys(BOTS), pins=ids.filter(i=>BOTS[i].pin), rec=ids.filter(i=>!BOTS[i].pin);
+  const sec=(t,ph)=>`<div class="${ph?'psec':'sec'}">${t}${ic('chevD')}</div>`;
+  const rows=(arr,ph)=>arr.map(i=>`<div class="${ph?'prow':'brow'} ${!ph&&i===selBot?'sel':''}" data-bot="${i}">${rowInner(i,BOTS[i],ph)}</div>`).join('');
+  $('sblist').innerHTML=sec(tr('置顶'))+rows(pins)+sec(tr('最近'))+rows(rec);
+  if(phoneMode==='bot')$('plist').innerHTML=sec(tr('置顶'),1)+rows(pins,1)+sec(tr('最近'),1)+rows(rec,1);
+}
+function upd(id,patch){Object.assign(BOTS[id],patch);renderLists()}
+
+function renderPTabs(sel){
+  const t=[['gear',''],['message','Bot','bot'],['code','Coding','code'],['calendar',tr('日程'),'sched'],['folder',tr('项目'),'proj']];
+  $('ptabs').innerHTML=t.map(([i,l,k])=>`<div class="pc glass ${k===sel?'sel':''}">${ic(i)}${l?`<span class="lb">${l}</span>`:''}</div>`).join('');
+}
+
+/* ================= 右栏 ================= */
+function weekHtml(cls){
+  const wd=FROG_LANG==='zh'?['一','二','三','四','五','六','日']:['Mo','Tu','We','Th','Fr','Sa','Su'];
+  const dn=[30,1,2,3,4,5,6], ev=[0,1,1,1,1,0,0];
+  const pre=FROG_LANG==='zh'&&cls==='pweek'?'周':'';
+  return `<div class="${cls}">${dn.map((d,i)=>`<div><div class="wd">${pre}${wd[i]}</div><div class="dn ${d===3?'today':''}">${d}</div><div class="ev ${ev[i]?'':'no'}"></div></div>`).join('')}</div>`;
+}
+function evRow(e){
+  const b=e.bot&&BOTS[e.bot];
+  return `<div class="evr ${e.isNew?'new':''}"><span class="vb ${e.p?'p':''}"></span><div style="min-width:0">
+    <div class="et">${tr(e.t)}${b?`<span class="botcap">${avatar(b.av,13)}${tr(b.name)}</span>`:''}</div>
+    <div class="es">${e.time} · ${e.d} <span>· ${tr(e.rep)}</span></div></div>${b?`<span class="sw ${e.on?'on':''}"></span>`:''}</div>`;
+}
+function agendaHtml(){
+  return SCHED.map(d=>`<div class="aday ${d.today?'t':''}">${tr(d.day)}</div>`+(d.items.length?d.items.map(evRow).join(''):`<div class="aempty">${tr('暂无日程安排')}</div>`)).join('');
+}
+function renderInspBot(){
+  const b=BOTS[selBot];
+  $('insp').innerHTML=`
+   <div style="flex:1;display:flex;flex-direction:column;min-height:0">
+    <div class="topbar itop"><div class="seg"><span class="on">${ic('calendar')}${tr('日程')}</span><span>${ic('plug')}${tr('连接器')}</span><span>${ic('books')}${tr('资料库')}</span></div>
+      <span class="ib sm" data-i="refresh"></span><span class="ib sm" data-i="plus"></span></div>
+    <div class="frow"><div class="seg"><span class="on">${tr('全部')}</span><span>Bot</span><span>${tr('个人')}</span></div>
+      <div class="navpill">${ic('chevL')}<i></i>${tr('今天')}<i></i>${ic('chevR')}</div></div>
+    ${weekHtml('week')}
+    <div class="agenda" id="agenda">${agendaHtml()}</div>
+   </div>
+   <div class="hsplit"></div>
+   <div class="goals">
+    <div class="ghd">${ic('checklist')}${tr('目标与规划')}<span class="botcap" style="font-weight:400">${avatar(b.av,13)}${tr(b.name)}</span><span class="r">128/600</span><span class="ib sm" data-i="refresh" style="width:22px;height:22px"></span></div>
+    <div class="gbox">${tr('1. 每周检查服务器磁盘与证书过期\n2. 日志统一保留 7 天，按天切割\n3. 12 月底前完成 nginx 迁移到 1.27')}</div>
+    <div class="gft">${tr('Bot 会维护这里的目标与规划清单，你随时可改')}<span class="pill sec">${tr('清空')}</span><span class="pill pri">${tr('保存')}</span></div>
+   </div>`;
+  hydrate($('insp'));
+}
+function renderInspCode(){
+  const f=(d,name,type,icon,extra='')=>`<div class="fr ${type}" data-f="${name}" style="padding-left:${d*13+5}px"><span class="ch">${type==='dir'?ic('chevR'):''}</span><span class="fi">${ic(icon)}</span><span class="n">${name}</span>${extra}</div>`;
+  $('insp').innerHTML=`
+    <div class="topbar itop"><div class="seg"><span class="on">${ic('list')}${tr('文件树')}</span><span>${ic('folder')}${tr('项目列表')}</span></div>
+      <span class="ib sm" data-i="refresh"></span><span class="ib sm" data-i="folder"></span></div>
+    <div class="projcap"><span class="c">${ic('folder')}frog-bot${ic('updown','font-size:8.5px;color:var(--fg4)')}</span><span class="chipm">${'main'}</span><span class="chgcap" id="chg">${tr('1 改动')}</span></div>
+    <div class="sfield" style="flex:none;margin:6px 10px 2px;height:24px;font-size:11.5px">${ic('search')}${tr('过滤文件名…')}</div>
+    <div class="ftree" id="ftree">
+      ${f(0,'clients','dir','folder')}${f(1,'ios','dir','folder')}${f(2,'frog','dir','folder')}${f(3,'UI','dir','folder')}
+      ${f(4,'FirstRunView.swift','file','code')}${f(4,'HomeView.swift','file','code')}${f(4,'Theme.swift','file','code')}
+      ${f(3,'Core','dir','folder')}${f(1,'macos','dir','folder')}${f(0,'internal','dir','folder')}${f(0,'docs','dir','folder')}
+      ${f(0,'README.md','file','doc','<span class="gb M">M</span>')}${f(0,'go.mod','file','doc')}
+    </div>`;
+  hydrate($('insp'));
+}
+
+/* ================= 中栏聊天组件 ================= */
+const tl=()=>$('tl');
+function scrollEnd(el=$('tlScroll')){el.scrollTo({top:el.scrollHeight,behavior:'smooth'})}
+function setChatBot(id){
+  selBot=id; const b=BOTS[id];
+  $('ctitle').innerHTML=`${avatar(b.av,22)}${tr(b.name)}`;
+  $('cin').dataset.ph=FROG_LANG==='zh'?`给 ${b.name} 发消息`:`Message ${tr(b.name)}`;
+  renderLists();
+}
+function addTime(t,parent=tl()){parent.append(h(`<div class="dtime">${t}</div>`))}
+function addUser(t,parent=tl()){const e=h(`<div class="umsg rise">${t}</div>`);parent.append(e);scrollEnd(parent.parentElement);return e}
+function botRow(parent=tl(),size=28){const r=h(`<div class="arow rise">${avatar(BOTS[selBot].av,size)}<div class="bubs"></div></div>`);parent.append(r);return r.querySelector('.bubs')}
+const splitSent=t=>{const parts=t.split(/(?<=[。！？])|(?<=[.!?])(?=\s|$)/).map(s=>s.trim()).filter(Boolean);return parts.length?parts:[t]};
+function staticBubbles(text,parent,size){const b=botRow(parent,size);splitSent(text).forEach(s=>b.append(h(`<div class="bub">${s}</div>`)));return b}
+async function stream(bubs,text,speed=26){
+  for(const s of splitSent(text)){
+    const bub=h(`<div class="bub"><span class="t"></span><span class="caret"> ▍</span></div>`);bubs.append(bub);
+    const t=bub.querySelector('.t');
+    for(let i=0;i<s.length;i+=2){t.textContent=s.slice(0,i+2);if(i%10===0)scrollEnd(bubs.closest('.tl-scroll,.ptl')||$('tlScroll'));await sleep(speed)}
+    bub.querySelector('.caret').remove();
+  }
+  scrollEnd();
+}
+async function typing(bubs,ms){const d=h('<div class="bub"><span class="dots"><i></i><i></i><i></i></span></div>');bubs.append(d);scrollEnd();await sleep(ms);d.remove()}
+async function think(bubs,secs){
+  const lab=n=>FROG_LANG==='zh'?`思考中 · ${n} 秒`:`Thinking · ${n}s`;
+  const e=h(`<div class="think">${ic('brain')}<span>${lab(0)}</span>${ic('chevR','font-size:9px')}</div>`);bubs.prepend(e);
+  for(let s=1;s<=secs;s++){await sleep(1000);e.querySelector('span').textContent=lab(s)}
+  e.querySelector('span').textContent=FROG_LANG==='zh'?`已思考 ${secs} 秒`:`Thought for ${secs}s`;
+}
+async function typeInto(el,text,speed=38){
+  el.textContent='';$('send').classList.add('on');
+  for(let i=1;i<=text.length;i++){el.textContent=text.slice(0,i);await sleep(speed)}
+  await sleep(350);
+}
+async function sendComposer(){const t=$('cin').textContent;$('cin').textContent='';$('send').classList.remove('on');addUser(t);await sleep(300)}
+
+/* 任务卡 */
+function taskCard(title,parent=tl()){
+  const el=h(`<div class="task open indent rise">
+    <div class="hd"><span class="stic"><span class="spin"></span></span>
+      <div style="min-width:0"><div class="tt"><span>${title}</span></div><div class="sl">${tr('准备中…')}</div></div>
+      <span class="chev">${ic('chevD')}</span><span class="ops"><span class="ib sm" data-i="pause"></span><span class="ib sm" data-i="stop" style="color:var(--danger)"></span></span></div>
+    <div class="body"></div></div>`);
+  parent.append(el);
+  const st={el,steps:0,secs:0,doing:'',title};
+  const sl=el.querySelector('.sl');
+  st.tick=every(()=>{st.secs++;if(!st.doneFlag&&!st.awaitFlag)sl.textContent=FROG_LANG==='zh'?`${st.doing||'正在规划'} · 已做 ${st.steps} 步 · ${fmtDur(st.secs)}`:`${st.doing||'Planning'} · ${st.steps} steps · ${fmtDur(st.secs)}`;
+    const dk=$('dockR');if(dk)dk.textContent=dockRight(st.steps,st.secs)},1000);
+  st.step=async(icon,verb,target,ms)=>{
+    st.doing=FROG_LANG==='zh'?`正在${verb}`:verb;
+    const s=h(`<div class="step rise"><span class="ic">${ic(icon)}</span><span class="vb">${verb}</span><span class="tg">${target}</span><span class="end"><span class="sec">0s</span><span class="spin"></span></span></div>`);
+    el.querySelector('.body').append(s);scrollEnd();
+    const dock=$('dockT');if(dock)dock.innerHTML=FROG_LANG==='zh'?`<b>${title}</b> · 正在${verb} ${target}`:`<b>${title}</b> · ${verb} ${target}`;
+    const t0=Date.now();const iv=every(()=>{s.querySelector('.sec').textContent=Math.round((Date.now()-t0)/1000)+'s'},500);
+    await sleep(ms);clearInterval(iv);
+    s.classList.add('done');s.querySelector('.end').innerHTML=`<span class="ok">${ic('check')}</span>`;st.steps++;
+  };
+  st.await=on=>{
+    st.awaitFlag=on;el.classList.toggle('await',on);
+    const tt=el.querySelector('.tt');
+    if(on){tt.append(h(`<span class="chip warn">${ic('shieldEx')}${tr('等你确认')}</span>`));sl.textContent=FROG_LANG==='zh'?'等你确认 · 已做 '+st.steps+' 步':'Needs you · '+st.steps+' steps'}
+    else tt.querySelector('.chip')?.remove();
+  };
+  st.done=text=>{
+    st.doneFlag=true;clearInterval(st.tick);el.classList.add('idle');el.classList.remove('open','await');
+    el.querySelector('.stic').innerHTML=`<span class="ok">${ic('check')}</span>`;sl.textContent=text;
+    el.querySelector('.ops').innerHTML=`<span class="ib sm" data-i="refresh"></span>`;hydrate(el);
+  };
+  return st;
+}
+function showDock(title){$('dockSlot').innerHTML=`<div class="dock"><span class="spin"></span><span id="dockT"><b>${title}</b> · ${tr('准备中')}</span><span class="r"><span id="dockR">${dockRight(0,0)}</span>${ic('chevU')}</span></div>`}
+function hideDock(){$('dockSlot').innerHTML=''}
+
+/* 审批卡 */
+function approvalCard(task,cmd,risk,parent=tl()){
+  const qs=FROG_LANG==='zh'?`「${task}」 · ${risk} · 高风险`:`“${task}” · ${risk} · High risk`;
+  const el=h(`<div class="appr indent rise">
+    <div class="ah">${ic('shieldEx')}<div><div class="q">${tr('允许执行这条命令吗？')}</div><div class="qs">${qs}</div></div></div>
+    <div class="detail"><span class="p">$ </span>${cmd}</div>
+    <div class="af"><span class="note">${tr('只放行这一条 · 参数变了要重新确认 · 10 分钟内不处理会自动拒绝')}</span>
+      <span class="pill dng">${tr('拒绝')}</span><span class="pill sec">${tr('本任务内都允许')}</span><span class="pill pri" data-allow>${tr('允许一次')}</span></div></div>`);
+  parent.append(el);scrollEnd(parent.parentElement);
+  el.decide=()=>{el.className='decided indent rise';el.innerHTML=`${ic('shieldCk')}<span style="white-space:nowrap">${tr('已批准一次')}</span><span class="mono">${FROG_LANG==='zh'?'执行命令':'Run'} · ${cmd.length>34?cmd.slice(0,34)+'…':cmd}</span>`};
+  return el;
+}
+
+/* 模拟鼠标 */
+const scale=()=>$('stage').getBoundingClientRect().width/1500;
+function relTo(el,root){const a=el.getBoundingClientRect(),b=root.getBoundingClientRect(),s=scale();return{x:(a.left-b.left+a.width/2)/s,y:(a.top-b.top+a.height/2)/s}}
+async function clickAt(el){
+  const c=$('cursor'),p=relTo(el,$('mac'));
+  if(!c.classList.contains('show')){c.style.transition='none';c.style.transform=`translate(${p.x+160}px,${p.y+120}px)`;c.offsetWidth;c.style.transition='';c.classList.add('show')}
+  await sleep(50);c.style.transform=`translate(${p.x-4}px,${p.y-3}px)`;await sleep(1000);
+  el.classList.add('press');const r=h(`<div class="ripple" style="left:${p.x}px;top:${p.y}px"></div>`);$('mac').append(r);
+  await sleep(160);el.classList.remove('press');setTimeout(()=>r.remove(),700);
+}
+const hideCursor=()=>$('cursor').classList.remove('show');
+async function tap(el){
+  const p=relTo(el,$('screen'));const s=$('phone').classList.contains('focus')?.97:.9;
+  const t=h(`<div class="touch" style="left:${p.x/s}px;top:${p.y/s}px"></div>`);
+  $('screen').append(t);el.classList.add('press');await sleep(220);el.classList.remove('press');setTimeout(()=>t.remove(),600);
+}
+
+/* 手机：横幅 & 视图 */
+async function banner(title,body,hold=2600){
+  $('bnT').textContent=title;$('bnB').textContent=body;$('banner').classList.add('show');
+  await sleep(hold);
+}
+const hideBanner=()=>$('banner').classList.remove('show');
+function phoneView(v){
+  $('pvHome').className='pv'+(v==='home'?'':' off-l');
+  $('pvChat').className='pv'+(v==='chat'?'':' off-r');
+}
+function phoneSched(){
+  phoneMode='sched';renderPTabs('sched');
+  $('plist').innerHTML=`<div class="pmh"><span class="mn">${tr('十二月')}${ic('updown')}</span><div class="pseg"><span class="on">${tr('全部')}</span><span>Bot</span><span>${tr('个人')}</span></div><span class="tchip">${tr('3日')}</span></div>
+    ${weekHtml('pweek')}<div class="pag" id="pag">${agendaHtml()}</div>`;
+  $('pHomeBot').outerHTML=`<div id="pHomeBot" class="sbot"><span class="c48 glass" style="width:48px;height:48px;border-radius:24px;display:grid;place-items:center;font-size:18px;color:var(--fg2)">${ic('menu')}</span><div class="cap2 glass"><span>${ic('calendar')}</span><span>${ic('squarePencil')}</span></div></div>`;
+}
+function phoneHomeBar(){
+  const e=$('pHomeBot');e.outerHTML=`<div id="pHomeBot" class="pbot"><span class="c48 glass">${ic('sliders')}</span><div class="srch glass">${ic('search')}${tr('搜索')}</div><span class="c48 newc">${ic('plus')}</span></div>`;
+}
+
+/* ================= 重置 ================= */
+function reset({mode='bot',bot='frog'}={}){
+  intervals.forEach(clearInterval);intervals=[];
+  BOTS=JSON.parse(JSON.stringify(BOT_INIT));SCHED=SCHED_INIT();
+  hideCursor();hideBanner();hideDock();
+  $('mac').classList.remove('dim');$('phone').classList.remove('focus');
+  $('tl').innerHTML='';$('cv').innerHTML='';$('cin').textContent='';$('send').classList.remove('on');
+  $('pend').classList.remove('show');
+  phoneMode='bot';phoneHomeBar();renderPTabs('bot');phoneView('home');
+  const code=mode==='code';
+  $('modesw').classList.toggle('code',code);
+  $('modesw').children[1].classList.toggle('on',!code);$('modesw').children[2].classList.toggle('on',code);
+  $('chatView').style.display=code?'none':'flex';$('codeView').style.display=code?'flex':'none';
+  $('sbph').textContent=code?tr('搜索项目、Agent 或对话'):tr('搜索');
+  setChatBot(bot);
+  code?renderInspCode():renderInspBot();
+}
+
+/* ================= 场景脚本 ================= */
+const SCENES=[
+{tab:'多 Bot 对话',dur:15500,cap:'每个 Bot 有自己的职责和头像，一句话一个气泡，像和朋友聊天一样自然。',
+ async run(){
+  reset({bot:'frog'});
+  addTime(tr('昨天 18:20'));addUser(tr('明天早上提醒我交周报'));staticBubbles(tr('好的，已经记下了。明早 9 点提醒你。'));addTime('14:32');
+  await sleep(700);
+  await typeInto($('cin'),tr('帮我看看服务器这周的磁盘占用，顺便总结一下趋势'));
+  await sendComposer();
+  upd('frog',{sub:tr('正在回复…'),tone:'blue',time:'14:32'});
+  const b=botRow();scrollEnd();
+  await typing(b,900);
+  const lv=h('<div class="live rise">'+tr('正在执行 df -h…')+'</div>');tl().append(lv);
+  await think(b,3);
+  lv.textContent=tr('正在查看 /var/log…');
+  await sleep(500);
+  upd('daily',{unread:4,sub:tr('新的 PR：fix(sse): 断线后按 Last-Event-ID 续传'),time:'14:33'});
+  await stream(b,tr('这周磁盘占用从 61% 涨到了 68%。主要增长来自 /var/log，一周多了 9.2 GB。建议开启 logrotate 按天切割、保留 7 天。要我现在帮你配置吗？'));
+  lv.remove();
+  upd('frog',{sub:tr('要我现在帮你配置吗？'),tone:'',time:'14:33'});
+  await sleep(1800);
+ }},
+{tab:'后台任务',dur:19000,cap:'聊天层只负责派活，Agent 在后台执行，每一步都实时推到界面，你可以继续聊别的。',
+ async run(){
+  reset({bot:'ops'});
+  addTime('14:40');
+  await sleep(600);
+  await typeInto($('cin'),tr('把 logrotate 配上，按天切割保留 7 天，然后验证一下'));
+  await sendComposer();
+  upd('ops',{sub:tr('正在回复…'),tone:'blue'});
+  const b=botRow();await typing(b,700);
+  await stream(b,tr('好的，我拆成任务在后台做。你可以继续聊别的。'));
+  const T=tr('配置 logrotate 并验证');
+  const tk=taskCard(T);showDock(T);scrollEnd();
+  upd('ops',{sub:taskRun(T),tone:'fg2',working:true,time:'14:41'});
+  await sleep(500);
+  await tk.step('doc',tr('读取'),'/etc/logrotate.conf',1300);
+  await tk.step('folder',tr('查看目录'),'/etc/logrotate.d',1000);
+  await tk.step('pencil',tr('写入'),'/etc/logrotate.d/frog',1700);
+  await tk.step('terminal',tr('执行命令'),'logrotate -d /etc/logrotate.d/frog',1900);
+  await tk.step('terminal',tr('执行命令'),'systemctl reload rsyslog',1300);
+  tk.done(tr('已完成 · 用时 1 分 08 秒 · 5 步 · 改动 1 个文件'));hideDock();
+  const b2=botRow();await stream(b2,tr('搞定了。旧日志每天 0 点切割，只保留最近 7 天。'));
+  upd('ops',{sub:taskDone(T),tone:'',working:false,time:'14:42'});
+  await banner(tr('运维助手'),taskDone(T),2600);
+ }},
+{tab:'审批确认',dur:19000,cap:'每次危险操作都要你在卡片上点批准；批准只对这条命令、这组参数有效，聊天里说"同意"不算数。',
+ async run(){
+  reset({bot:'ops'});
+  addTime('15:02');
+  await sleep(500);
+  await typeInto($('cin'),tr('清理一下 30 天前的旧日志'));
+  await sendComposer();
+  const b=botRow();await typing(b,600);
+  await stream(b,tr('好，我先列出要删的文件。真正删除前会先问你。'));
+  const T=tr('清理 30 天前的旧日志');
+  const tk=taskCard(T);showDock(T);
+  upd('ops',{sub:taskRun(T),tone:'fg2',working:true,time:'15:02'});
+  await tk.step('search',tr('搜索'),'「*.gz」 /var/log',1500);
+  await tk.step('terminal',tr('执行命令'),'du -ch /var/log/*.gz | tail -1',1300);
+  tk.await(true);
+  const cmd="find /var/log -name '*.gz' -mtime +30 -delete";
+  const ap=approvalCard(T,cmd,tr('删除 42 个文件'));
+  $('pend').classList.add('show');
+  upd('ops',{sub:tr('1 个操作等你确认'),tone:'warn',approval:true,working:false});
+  $('dockSlot').firstElementChild.style.background='var(--warnSoft)';
+  banner(tr('运维助手'),tr('有一个操作等你确认'),99999).catch(()=>{});
+  await sleep(1800);
+  await clickAt(ap.querySelector('[data-allow]'));
+  hideBanner();ap.decide();$('pend').classList.remove('show');tk.await(false);
+  $('dockSlot').firstElementChild.style.background='';
+  upd('ops',{sub:taskRun(T),tone:'fg2',approval:false,working:true});
+  await sleep(300);hideCursor();
+  await tk.step('terminal',tr('执行命令'),cmd,1600);
+  tk.done(tr('已完成 · 用时 41 秒 · 3 步 · 释放 9.2 GB'));hideDock();
+  const b2=botRow();await stream(b2,tr('清理完成，删除了 42 个归档日志，释放 9.2 GB。'));
+  upd('ops',{sub:tr('清理完成，释放 9.2 GB。'),tone:'',working:false,time:'15:03'});
+  await sleep(1800);
+ }},
+{tab:'定时自动化',dur:15000,cap:'用一句话创建定时计划：每天、每周或单次，到点自动派活，Mac 和手机上的日程同步出现。',
+ async run(){
+  reset({bot:'daily'});
+  upd('daily',{unread:0});
+  staticBubbles(tr('已整理今天的 GitHub 动态。新增 3 个 Issue、2 个 PR，详情见上方卡片。'));
+  addTime('15:10');
+  await sleep(600);
+  await typeInto($('cin'),tr('以后每个工作日早上 9 点，帮我汇总 GitHub 上的新 Issue 和 PR'));
+  await sendComposer();
+  const b=botRow();await typing(b,700);
+  await stream(b,tr('已创建定时计划「GitHub 晨报」。每个工作日 09:00 自动执行，结果会发到这里。'));
+  await sleep(300);
+  SCHED[1].items.unshift({t:tr('GitHub 晨报'),bot:'daily',time:'09:00–09:10',d:'10m',rep:tr('工作日'),on:false,isNew:true});
+  $('agenda').innerHTML=agendaHtml();
+  phoneSched();
+  await sleep(1100);
+  document.querySelectorAll('.evr.new .sw').forEach(s=>s.classList.add('on'));
+  SCHED[1].items[0].on=true;
+  upd('daily',{sub:tr('已创建定时计划「GitHub 晨报」'),time:'15:10'});
+  await sleep(1500);
+  const b2=botRow();await stream(b2,tr('明早 9 点见。'));
+  await sleep(2600);
+ }},
+{tab:'Coding 工作台',dur:19000,cap:'切到 Coding 模式：项目、Agent、会话三级树，无气泡的沉浸式画布，改动实时出现在文件树里。',
+ async run(){
+  reset({bot:'frog'});
+  await sleep(500);
+  // 切换模式
+  $('modesw').classList.add('code');$('modesw').children[1].classList.remove('on');$('modesw').children[2].classList.add('on');
+  await sleep(380);
+  $('chatView').style.display='none';$('codeView').style.display='flex';$('sbph').textContent=tr('搜索项目、Agent 或对话');
+  $('sblist').innerHTML=`<div class="tree rise">
+    <div class="tproj">${ic('chevD','font-size:8.5px;color:var(--fg4)')}<span class="fold">${ic('folder')}</span>frog-bot<span class="chipm">main</span><span class="cnt">3</span></div>
+    <div class="tagent"><img src="../../assets/agent-icons/claude.png">Claude Code<span class="cnt">2</span></div>
+    <div class="tsess"><div class="srow sel" id="sess1"><span class="spin" style="width:10px;height:10px"></span><span class="sn">${tr('修复登录页键盘遮挡')}</span><span class="tm">${tr('现在')}</span></div>
+      <div class="srow"><span class="gdot"></span><span class="sn">${tr('补充 E2EE 单元测试')}</span><span class="tm">${tr('2小时')}</span></div></div>
+    <div class="tagent"><img src="../../assets/agent-icons/codex.png">Codex<span class="cnt">1</span></div>
+    <div class="tsess"><div class="srow"><span style="width:6.5px;height:6.5px;border-radius:50%;background:var(--warnDot);margin:0 2px"></span><span class="sn">${tr('重构 SSE 重连逻辑')}</span><span class="tm">${tr('12分')}</span></div></div>
+    <div class="tagent"><img src="../../assets/agent-icons/gemini.png">Gemini CLI<span class="cnt">1</span></div>
+    <div class="tsess"><div class="srow"><span class="gdot"></span><span class="sn">${tr('梳理当前项目结构')}</span><span class="tm">${tr('昨天')}</span></div></div>
+    <div class="tproj" style="margin-top:6px">${ic('chevR','font-size:8.5px;color:var(--fg4)')}<span class="fold">${ic('folder')}</span>blog<span class="chipm">dev</span><span class="cnt">2</span></div>
+    <div class="tproj">${ic('chevR','font-size:8.5px;color:var(--fg4)')}<span class="fold">${ic('folder')}</span>dotfiles<span class="chipm">main</span><span class="cnt">1</span></div>
+  </div>`;
+  renderInspCode();
+  const cv=$('cv');
+  await sleep(500);
+  cv.append(h(`<div class="ublk rise"><span class="g">&gt;</span>${tr('登录页在 iPad 上，底部按钮会被键盘挡住，修一下')}</div>`));
+  await sleep(600);
+  const p1=h('<div class="md rise"></div>');cv.append(p1);
+  const say=async(el,t)=>{for(let i=1;i<=t.length;i+=2){el.textContent=t.slice(0,i+1);await sleep(22)}};
+  await say(p1,tr('我先看一下登录页的布局代码，再定位键盘弹出时的安全区处理。'));
+  const tool=async(t,ms,after)=>{const e=h(`<div class="tline rise"><span class="spin"></span>${t}</div>`);cv.append(e);$('cvScroll').scrollTo({top:9e9,behavior:'smooth'});await sleep(ms);e.firstElementChild.outerHTML=`<span class="ok">${ic('check')}</span>`;after&&after()};
+  let tok=18;const tk=every(()=>{tok+=1;$('tok').textContent=`${tok}k / 200k`},220);
+  await tool('Read clients/ios/frog/UI/FirstRunView.swift',1200);
+  await tool('Grep "ignoresSafeArea" clients/ios',900);
+  await tool('Edit clients/ios/frog/UI/FirstRunView.swift  +6 −2',1400,()=>{
+    const r=document.querySelector('[data-f="FirstRunView.swift"]');r.classList.add('flash');r.insertAdjacentHTML('beforeend','<span class="gb M">M</span>');$('chg').textContent=tr('2 改动');});
+  cv.append(h(`<div class="codeblk rise"><div class="h"><span>swift</span><span>${ic('copy')}${tr('复制')}</span></div><pre><span class="del">-        .ignoresSafeArea()</span>
+<span class="add">+        .ignoresSafeArea(.container, edges: .top)</span>
+<span class="add">+        .safeAreaInset(edge: .bottom) { actionButtons }</span></pre></div>`));
+  $('cvScroll').scrollTo({top:9e9,behavior:'smooth'});
+  await sleep(700);
+  await tool('Bash xcodebuild test -scheme frog -destination "iPad Air"',2200);
+  clearInterval(tk);
+  const p2=h('<div class="md rise"></div>');cv.append(p2);$('cvScroll').scrollTo({top:9e9,behavior:'smooth'});
+  await say(p2,tr('已修复：底部按钮改用 safeAreaInset 固定在键盘上方，原来全屏的 ignoresSafeArea 只保留顶部。24 项测试全部通过。'));
+  document.querySelector('#sess1 .spin').outerHTML='<span class="gdot"></span>';
+  await sleep(2200);
+ }},
+{tab:'手机随身',dur:17000,cap:'iPhone 原生客户端与 Mac 实时同步：通知一到，在手机上点一下就能批准，Mac 上同时更新。',
+ async run(){
+  reset({bot:'ops'});
+  // Mac 上的现场
+  addTime('16:20');addUser(tr('把 nginx 升级到 1.27，配置先备份'));
+  staticBubbles(tr('收到，我建个任务来做。升级时会先问你。'));
+  const T=tr('升级 nginx 到 1.27');
+  const tk=taskCard(T);tk.el.querySelector('.body').innerHTML='';
+  tk.el.querySelector('.body').append(h(`<div class="step done"><span class="ic">${ic('terminal')}</span><span class="vb">${tr('执行命令')}</span><span class="tg">cp -r /etc/nginx /etc/nginx.bak</span><span class="end"><span class="ok">${ic('check')}</span></span></div>`));
+  tk.steps=1;tk.await(true);
+  const cmd='apt-get install -y nginx=1.27.*';
+  const ap=approvalCard(T,cmd,tr('安装软件包'));
+  $('pend').classList.add('show');
+  upd('ops',{sub:tr('1 个操作等你确认'),tone:'warn',approval:true,time:'16:21'});
+  await sleep(400);
+  $('mac').classList.add('dim');$('phone').classList.add('focus');
+  await sleep(900);
+  banner(tr('运维助手'),tr('有一个操作等你确认'),99999).catch(()=>{});
+  await sleep(1700);
+  await tap($('banner'));hideBanner();
+  // 手机聊天页
+  const b=BOTS.ops;
+  $('pvChat').innerHTML=`<div class="pchat-top"><span class="c44 glass">${ic('chevL')}</span><div class="cap glass">${avatar(b.av,28)}${tr(b.name)}</div>
+    <span class="c44 glass" style="font-size:16px">${ic('books')}</span><span class="c44 glass" style="font-size:16px">${ic('sidebarR')}<i class="wdot" id="pwdot"></i></span></div>
+    <div class="ptl" id="ptl"></div>
+    <div class="pcomp"><span class="c46 glass">${ic('plus')}</span><div class="fld glass">${tr('发消息给 运维助手')}</div><span class="c46 glass" style="color:var(--fg4)">${ic('arrowUp')}</span></div>`;
+  const ptl=$('ptl');
+  addUser(tr('把 nginx 升级到 1.27，配置先备份'),ptl);
+  staticBubbles(tr('收到，我建个任务来做。升级时会先问你。'),ptl,30);
+  const ptk=taskCard(T,ptl);ptk.el.classList.remove('open');clearInterval(ptk.tick);ptk.await(true);
+  const pap=approvalCard(T,cmd,tr('安装软件包'),ptl);
+  phoneView('chat');
+  await sleep(1900);
+  const allow=pap.querySelector('[data-allow]');
+  await tap(allow);
+  pap.decide();ap.decide();ptk.await(false);tk.await(false);
+  $('pend').classList.remove('show');$('pwdot')?.remove();
+  upd('ops',{sub:taskRun(T),tone:'fg2',approval:false,working:true});
+  $('mac').classList.remove('dim');
+  await sleep(500);
+  const step=tk.step('terminal',tr('执行命令'),cmd,1800);
+  ptk.el.querySelector('.sl').textContent=tr('正在执行命令 · 已做 1 步');
+  await step;
+  tk.done(tr('已完成 · 用时 2 分 05 秒 · 3 步'));ptk.done(tr('已完成 · 用时 2 分 05 秒 · 3 步'));
+  const t=tr('nginx 已升级到 1.27.3，配置检查通过。');
+  const pb=botRow(ptl,30);const mb=botRow();
+  await Promise.all([stream(pb,t),stream(mb,t)]);
+  upd('ops',{sub:t,tone:'',working:false,time:'16:23'});
+  await sleep(2000);
+ }},
+];
+
+/* ================= Tabs & 播放 ================= */
+const tabsEl=$('tabs');
+SCENES.forEach((s,i)=>tabsEl.insertAdjacentHTML('beforeend',`<button class="tab" data-scene="${i}"><span class="tlbl">${tr(s.tab)}</span><span class="bar"><i></i></span></button>`));
+const tabs=[...tabsEl.children];
+let cur=0;
+async function play(i){
+  epoch++;const my=epoch;cur=i;
+  tabs.forEach((t,k)=>{t.classList.remove('on');t.style.setProperty('--dur',SCENES[k].dur+'ms')});
+  void tabsEl.offsetWidth;tabs[i].classList.add('on');
+  const cap=$('caption');
+  cap.classList.remove('in');
+  void cap.offsetWidth;
+  cap.textContent=tr(SCENES[i].cap);
+  cap.classList.add('in');
+  const t0=Date.now();
+  try{await SCENES[i].run();const left=SCENES[i].dur-(Date.now()-t0);await sleep(Math.max(left,800))}
+  catch(e){if(e!=='cancel')console.error(e);if(my!==epoch)return;await new Promise(r=>setTimeout(r,1500))}
+  if(my===epoch)play((i+1)%SCENES.length);
+}
+tabs.forEach(t=>t.onclick=()=>play(+t.dataset.scene));
+
+/* CLI 字标 FROG▪：与 cmd/frogbot/cli_banner.go 中的 frogPixelArt 完全一致 */
+(()=>{
+  const art=[
+    "WWWWW.WWWW...WWW...WWWW...",
+    "WWWWW.WWWWW.WWWWW.WWWWW...",
+    "WW....WW.WW.WW.WW.WW......",
+    "WWWW..WWWWW.WW.WW.WW......",
+    "WWWW..WWWW..WW.WW.WW.WW...",
+    "WW....WW.WW.WW.WW.WW.WW...",
+    "WW....WW.WW.WWWWW.WWWWW.CC",
+    "WW....WW.WW..WWW...WWWW.CC"];
+  let w='',c='';
+  art.forEach((row,y)=>[...row].forEach((ch,x)=>{
+    const r=`<rect x="${x}" y="${y}" width="1.02" height="1.02"/>`;
+    if(ch==='W')w+=r;else if(ch==='C')c+=r;
+  }));
+  const s=$('cliLogo');s.setAttribute('viewBox',`0 0 ${art[0].length} ${art.length}`);
+  s.style.aspectRatio=`${art[0].length}/${art.length}`;
+  s.innerHTML=`<g class="w">${w}</g><g class="c">${c}</g>`;
+})();
+
+/* 自适应缩放 */
+function fit(){const w=$('viewport').clientWidth,s=w/1500;$('stage').style.transform=`scale(${s})`;$('viewport').style.height=860*s+'px'}
+addEventListener('resize',fit);
+hydrate();fit();
+const q=new URLSearchParams(location.search);
+if(q.has('noanim'))document.body.classList.add('noanim');
+play(+(q.get('scene')||0));
+window.frogOnLang=function(){
+  [...document.getElementById('tabs').children].forEach((t,i)=>{ const lab=t.querySelector('.tlbl'); if(lab&&SCENES[i]) lab.textContent=tr(SCENES[i].tab); });
+  const cap=document.getElementById('caption');
+  if(cap&&SCENES[cur]) cap.textContent=tr(SCENES[cur].cap);
+  play(cur);
+};
+</script>
+<script>
+/* 系统架构图：交互逻辑来自 架构图.html，挂在 #arch 内，避免和演示脚本抢全局按键。 */
+(()=>{
+const root=document.getElementById('arch');
+if(!root) return;
+const L1='#E39B56', L2='#7EA0E4', L3='#C98BB8', INK='#F2F2F5', PAPER='#19191B';
+const S = {
+  mac:{x:170,y:330,kind:'pill',y1:322,y2:338,code:'A1',zone:'A',t:'macOS 桌面端',s:'SwiftUI + AppKit',lab:[148,326,'end'],
+    title:'macOS 原生桌面端',sub:'SwiftUI + AppKit · macOS 14+',d:[
+    '无边框同心交通灯窗口，左 / 中 / 右三栏可拖拽并记忆宽度',
+    '启动并发扫描 127.0.0.1:8080–8089，自动接入本机实例',
+    'Bot 模式：分句流式气泡、审批 / 密钥卡片、TaskDock 任务托盘',
+    'Coding 模式：去气泡 IDE 文档流，follow_up 排队 + steer 闪电抢占',
+    '⌘1 / ⌘2 切换模式、⌘K 资料库、⌘J 调度器等 16 组快捷键',
+    'Sparkle Ed25519 签名自动更新，未签名构建回退 GitHub Release']},
+  ios:{x:170,y:630,kind:'stop',code:'A2',zone:'A',t:'iOS 移动端',s:'SwiftUI · Local-First',lab:[148,626,'end'],
+    title:'iOS 原生移动端',sub:'SwiftUI + UIKit · iPhone & iPad',d:[
+    '本地缓存 0ms 冷启动，离线 Outbox + 3-Way CRDT 冲突合并',
+    '相机扫码 / 剪贴板识别 froge2ee:// 一键连接',
+    '弹簧伸展四胶囊导航：Bot / Coding / 日程 / 项目',
+    '原位长按气泡浮层：表情回应、引用回复、单句复制',
+    '连点版本号 7 次解锁原生 SSH：Keychain + Face ID + TOFU 指纹',
+    '手机 Safari 回传 localhost 回调，完成远端 VPS 的官方 CLI 登录']},
+  local:{x:360,y:250,kind:'stop',code:'B1',zone:'B',t:'本机直连',s:'127.0.0.1 · 免登录',lab:[360,212,'middle'],
+    title:'本机直连',sub:'127.0.0.1 · 本机免登录',d:[
+    '默认只监听 127.0.0.1:8080，端口占用自动顺延到 8099',
+    '强校验 Host，阻断浏览器 DNS 重绑定攻击',
+    '拦截跨站 Origin / Sec-Fetch-Site 写请求，防止网页偷点“批准”',
+    '全部响应附带 X-Frame-Options: DENY']},
+  server:{x:360,y:400,kind:'stop',code:'B2',zone:'B',t:'服务器模式',s:'HTTPS · bcrypt',lab:[360,362,'middle'],
+    title:'服务器模式',sub:'HTTPS / WSS · 账号密码登录',d:[
+    '首次启动生成随机初始密码，终端只显示一次',
+    'HMAC-SHA256 签名 Cookie，HttpOnly + SameSite=Strict',
+    '单 IP 指数封禁（1 分钟起至 1 小时）+ 全局 15 分钟熔断',
+    '改密后所有 HTTP / SSE / WS 长连接 1 秒内断开']},
+  e2ee:{x:360,y:560,kind:'stop',code:'B3',zone:'B',t:'E2EE 加密隧道',s:'X25519 · AES-GCM',lab:[360,598,'middle'],
+    title:'ModeE2EE 加密隧道',sub:'X25519 PFS · HKDF-SHA256 · AES-256-GCM',d:[
+    '每次连接生成临时 X25519 密钥，具备前向安全性',
+    '单条 WSS 多路复用 HTTP / SSE / 内嵌 WebSocket',
+    '600ms 局域网直连探测，失败秒切 443 盲中继',
+    'Cloudflare Durable Objects 休眠 + 边缘自动 pong，待机零计费',
+    '10 分钟一次性配对码，可按设备吊销',
+    '隧道内只允许访问 frog.internal 与局域网，杜绝开放跳板']},
+  frogbox:{x:360,y:710,kind:'dot',code:'B4',zone:'B',t:'FrogBox 隧道',s:'REALITY · P2P',lab:[360,746,'middle'],
+    title:'FrogBox 进程内隧道',sub:'iOS 免 NetworkExtension',d:[
+    'CGo 编译为 xcframework，内存硬上限 48MB',
+    '本地回环代理只注入 App 自己的 URLSession，不抢系统 VPN',
+    'REALITY：模拟 Chrome TLS 指纹，主动探测流量回源 apple.com',
+    'P2P：ChaCha20-Poly1305 + 自研 SACK-ARQ + yamux 多路复用',
+    'Wi-Fi ↔ 5G 切网不断流，1.2 秒未打通自动走 TLS 中继兜底']},
+  gateway:{x:520,y:490,kind:'cap',y1:215,y2:765,code:'G',zone:'G',t:'统一 API 网关',lab:[520,198,'middle'],vt:'UNIFIED GATEWAY · /api · SSE · /api/v2/ws · /api/agy',
+    title:'统一 API 网关',sub:'/api · /api/stream (SSE) · /api/v2/ws · /api/agy',d:[
+    'SSE 支持 Last-Event-ID 断线补发，20 秒心跳保活',
+    '/api/v2/ws 单一玻璃面板：审批、过验证、CLI 日志、跨服漫游',
+    '/api/bots/{id}/… 路由到对应 Bot 运行时',
+    '127.0.0.1 随机端口 + Bearer Token 控制通道，供 frog CLI 管理']},
+  agy:{x:740,y:250,kind:'stop',code:'C1',zone:'C',t:'agy.Hub 工作台',s:'7 款官方 CLI',lab:[740,212,'middle'],
+    title:'agy.Hub 远程 Coding 工作台',sub:'ACP · stream-json · app-server · rpc',d:[
+    'Antigravity / Claude Code / Codex / Gemini / OpenCode / Grok / Pi',
+    '自动扫描 ~/.claude、~/.codex 历史会话，手机上直接 --resume 续聊',
+    '繁忙时支持 follow_up 排队与 steer 抢占打断',
+    '远程目录浏览，Git 状态向上聚合，多 Worktree 秒切',
+    'CLI 交互式权限请求实时推送到客户端审批']},
+  clipool:{x:1060,y:250,kind:'stop',code:'C2',zone:'C',t:'CLI 并行调度池',s:'Worktree 并行',lab:[1060,212,'middle'],
+    title:'clipool 并行调度池',sub:'多 Agent 黑盒流水线',d:[
+    'worktree=true 独立分支并行写入，同一仓库互不踩踏',
+    'target_task_id 自动附带 Diff，异构 CLI 交叉审查',
+    '合并冲突自动 git merge --abort，主分支始终干净',
+    '输出嗅探 + 本地活跃度 + 滑动窗口，三路被动感知配额',
+    'bwrap → UID 降权 → Landlock 三层进程隔离']},
+  chat:{x:740,y:567,kind:'pill',y1:560,y2:574,code:'D1',zone:'D',t:'快聊天编排层',s:'API ｜ CLI 纯大脑',lab:[740,620,'middle'],
+    title:'① 快聊天编排层',sub:'API 模型大脑 ｜ CLI 纯大脑（Loopback MCP）',d:[
+    '工具调用前的那句话即时落盘推送，体感零等待',
+    'CLI 纯大脑：agy / claude 剥离本地写权限，只能调用 frog_* MCP 工具',
+    '单会话满 40 轮自动轮转，可开启失败回退 API',
+    '“停 / stop / 取消”由正则直接拦截，不经过模型',
+    '块状滑动历史窗口，动态简报贴近用户输入，最大化 Prompt Cache']},
+  supervisor:{x:960,y:560,kind:'stop',code:'D2',zone:'D',t:'确定性监工层',s:'0 Token 状态机',lab:[960,598,'middle'],
+    title:'② 确定性监工层',sub:'纯 Go 状态机 · 0 Token',d:[
+    '排队、待办挂起、插队置顶、运行中插话补充',
+    '暂停时等当前工具跑完再存检查点，绝不半路强杀',
+    '12 分钟无进展自动判定卡死并如实汇报',
+    '重启后运行中任务转为 paused，并发卡片询问是否继续',
+    '全局并发槽位跨 Bot 公平排队唤醒']},
+  onefrog:{x:1160,y:720,kind:'stop',code:'D3',zone:'D',t:'OneFrog 执行引擎',s:'压缩 · 4 级审批',lab:[1160,758,'middle'],
+    title:'③ OneFrog 执行引擎',sub:'零框架依赖的自研 Agent 内核',d:[
+    '流式推理，<think> / reasoning 分离展示且不回灌上下文',
+    '内置 read / write / edit / grep / shell / run_as_root',
+    '防软链逃逸路径解析，Shell 进程组级超时连根清剿',
+    '压缩时保证工具调用与结果不被拆散，失败降级机械摘要',
+    '审批记录按参数 SHA-256 绑定，支持 once / session 两种范围']},
+  hermes:{x:1345,y:400,kind:'dot',code:'E1',zone:'E',t:'Hermes 记忆',s:'冻结前缀 · FTS5',lab:[1345,364,'middle'],
+    title:'Hermes 五层记忆',sub:'100% 保住 Prompt Cache',d:[
+    'SOUL / USER / MEMORY / 技能索引冻结为字节级一致的前缀',
+    'USER.md 1400 字 + MEMORY.md 2200 字，条目寻址原子增删',
+    'FOCUS.md 600 字挂在上下文尾部，改完下一句立即生效',
+    '纯 Go SQLite FTS5 trigram 中文 BM25 归档检索',
+    '超过 1200 字的输出自动落盘为指针，按行局部读取',
+    '专属资料库最多 500 篇 + 可自演进的 SKILL.md']},
+  organs:{x:1345,y:520,kind:'dot',code:'E2',zone:'E',t:'值守器官 · 调度',s:'0MB 浏览器 · IMAP',lab:[1345,484,'middle'],
+    title:'24h 值守器官 & 调度器',sub:'平时 0 内存 · 0 Token',d:[
+    '墙上时钟调度：防回拨、迟到宽限、崩溃后绝不盲目重跑',
+    '浏览器闲置即回收，Proxy 守卫禁止脚本导出 Cookie',
+    '遇到验证码挂起永不过期，有空时实时推流拖滑块',
+    '页面改版自动派 Coding CLI 修脚本自愈',
+    '随机抖动 Cron + 早晚简报 + 两级漏斗邮件监听']},
+  mesh:{x:1345,y:640,kind:'stop',code:'E3',zone:'E',t:'跨机协同 · 推送',s:'FrogLink · 5 路推送',lab:[1345,602,'middle'],
+    title:'跨机协同 & 离线推送',sub:'四层 Bot 协作网络',d:[
+    '同机异步收件箱，Hop ≤ 2 杜绝互相客套死循环',
+    'V1 对等设备网 / 客户端在线邮差中继',
+    'FrogLink：Ed25519 + X25519 加密网格，公网节点只做盲转发',
+    '跨服派单自动携带污点溯源链',
+    'Telegram / Bark / UnifiedPush / FCM / Webhook 离线唤醒']},
+  sec:{x:1530,y:500,kind:'cap',y1:215,y2:785,code:'S',zone:'S',t:'纵深安全底座',lab:[1530,198,'middle'],vt:'DEFENSE IN DEPTH · 纵深安全底座',
+    title:'纵深安全底座',sub:'从内核到字节流的五道防线',d:[
+    '外部输入打污点，记忆 / 定时 / 技能写入强制人工确认',
+    '六层零明文安全网关，密钥首次外发到新域名必须弹窗',
+    '模型与 CLI 只见 {{secret://name}}，执行瞬间才注入',
+    '脱敏覆盖明文、URL / Hex / Base64、偏移拼接与首尾片段',
+    'Landlock 反向树裁剪，data/ 成为内核级黑洞',
+    'rootd 校验 SO_PEERCRED MainPID，每条 root 命令一次性令牌']},
+};
+const ZONES = [
+  {id:'A',x:10,y:180,w:200,h:600,t:'A · 客户端',s:'CLIENTS'},
+  {id:'B',x:272,y:180,w:176,h:600,t:'B · 接入层',s:'TRANSPORT'},
+  {id:'C',x:640,y:172,w:580,h:120,t:'C · CODING 中枢',s:'AGY.HUB + CLIPOOL'},
+  {id:'D',x:640,y:470,w:580,h:322,t:'D · BOT 三层引擎',s:'MAX 32 BOTS'},
+  {id:'E',x:1252,y:332,w:194,h:350,t:'E · V2 内核',s:'RUNTIME'},
+];
+const ZONE_NAME={A:'Zone A · 客户端',B:'Zone B · 接入层',G:'Interchange · 网关',C:'Zone C · Coding 中枢',D:'Zone D · Bot 引擎',E:'Zone E · V2 微内核',S:'Terminus · 安全底座'};
+const LINES = [
+  {id:1,c:L1,name:'远程派单线',en:'Remote Dispatch',
+   pts:[[170,630],[190,630],[260,560],[1000,560],[1160,720],[1530,720]],
+   stops:[['ios','iOS 扫码连接，为本次会话生成临时 X25519 密钥'],
+          ['e2ee','端到端加密隧道：局域网 600ms 竞速，或经零知识盲中继穿透'],
+          ['gateway','抵达统一 API 网关，SSE 支持断线 Last-Event-ID 续传'],
+          ['chat','聊天层先回一句“好，我去做”，同时派发后台任务'],
+          ['supervisor','监工入队并分配并发槽位，可随时在安全点暂停'],
+          ['onefrog','OneFrog 多步执行 shell 与文件修改，32k 自动压缩上下文'],
+          ['sec','每一步经过 Landlock 沙箱、分级审批与密钥多编码脱敏']]},
+  {id:2,c:L2,name:'Coding 接力线',en:'Coding Relay',
+   pts:[[170,322],[198,322],[270,250],[1530,250]],
+   stops:[['mac','Mac 启动即扫描 8080–8089，自动发现本机实例'],
+          ['local','127.0.0.1 免登录直连，Host 校验阻断 DNS 重绑定'],
+          ['gateway','进入 /api/agy 远程 Coding 工作台'],
+          ['agy','接力终端里没跑完的 Claude Code 原生会话，--resume 续聊'],
+          ['clipool','派出 Worktree 并行分支：Codex 写代码，Grok 交叉审 Diff'],
+          ['sec','bwrap + Landlock 三层隔离，合并冲突自动回滚']]},
+  {id:3,c:L3,name:'协同与污点线',en:'Mesh & Taint',
+   pts:[[170,338],[198,338],[260,400],[520,400],[520,574],[780,574],[846,640],[1530,640]],
+   stops:[['mac','Mac 以服务器模式连接远端主机'],
+          ['server','HTTPS 会话登录，单 IP 指数封禁 + 全局熔断'],
+          ['gateway','/api/v2/ws 单一玻璃面板，多路复用控制帧'],
+          ['chat','Bot 读到外部邮件 / 网页，当前上下文被打上污点'],
+          ['mesh','尝试跨服派单，污点溯源链随加密信封一同传递'],
+          ['sec','安全网关拦截高危外发，强制人工确认并推送到手机']]},
+];
+const THIN = [
+  {a:'mac',b:'e2ee',pts:[[170,345],[170,370],[360,560]]},
+  {a:'ios',b:'server',pts:[[170,621],[170,590],[360,400]]},
+  {a:'ios',b:'frogbox',pts:[[170,639],[170,650],[230,710],[360,710]]},
+  {a:'frogbox',b:'gateway',pts:[[360,710],[505,710]]},
+  {a:'supervisor',b:'clipool',pts:[[960,551],[960,350],[1060,250]]},
+  {a:'chat',b:'hermes',pts:[[740,549],[740,540],[880,400],[1345,400]]},
+  {a:'chat',b:'organs',pts:[[740,549],[740,540],[760,520],[1345,520]]},
+];
+const DEFENSES=['污点追踪','零明文安全网关','frog-exec 盲执行','Vault 多编码脱敏','Landlock 沙箱','rootd 独立提权'];
+
+const NS='http://www.w3.org/2000/svg', svg=document.getElementById('archMap');
+const mk=(t,a={},p)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e};
+const P=pts=>'M'+pts.map(p=>p.join(',')).join(' L');
+const gZones=mk('g',{},svg), gThin=mk('g',{},svg), gRoutes=mk('g',{},svg), gTrains=mk('g',{},svg), gCaps=mk('g',{},svg), gSt=mk('g',{},svg), gHero=mk('g',{},svg);
+const gRuler=mk('g',{},gZones);
+for(let x=10;x<=1700;x+=100){
+  mk('line',{class:'grid-tick',x1:x,y1:806,x2:x,y2:814},gRuler);
+  mk('text',{class:'grid-num',x:x+4,y:814},gRuler).textContent=String(Math.round((x-10)/100)+1).padStart(2,'0');
+}
+ZONES.forEach((z,i)=>{
+  const g=mk('g',{class:'zone pop',style:`animation-delay:${.15+i*.07}s`},gZones);
+  mk('rect',{class:'z',x:z.x,y:z.y,width:z.w,height:z.h},g);
+  const label=tr(z.t);
+  const cjk=(label.match(/[^\x00-\xff]/g)||[]).length, asc=label.length-cjk;
+  const tw=Math.round(cjk*10.8+asc*6.6+18);
+  mk('rect',{class:'t',x:z.x,y:z.y-18,width:tw,height:18},g);
+  mk('text',{x:z.x+8,y:z.y-5.5,'data-zh':z.t}, g).textContent=label;
+  mk('text',{class:'zs',x:z.x+z.w,y:z.y-5.5,'text-anchor':'end'},g).textContent=z.s;
+});
+let delay=.5;
+const drawIn=(path,d)=>{const L=path.getTotalLength();path.style.strokeDasharray=L;path.style.strokeDashoffset=L;
+  path.getBoundingClientRect();path.style.transition=`stroke-dashoffset 1.4s cubic-bezier(.65,0,.25,1) ${d}s`;path.style.strokeDashoffset=0;
+  setTimeout(()=>{path.style.strokeDasharray='';path.style.transition=''},(d+1.6)*1000)};
+THIN.forEach(t=>{
+  const g=mk('g',{class:'ln','data-st':`${t.a} ${t.b}`},gThin);
+  mk('path',{d:P(t.pts),class:'case','stroke-width':7},g);
+  drawIn(mk('path',{d:P(t.pts),class:'thin'},g),delay+.9);
+});
+LINES.forEach((l,i)=>{
+  const g=mk('g',{class:'ln','data-st':l.stops.map(s=>s[0]).join(' '),'data-line':l.id},gRoutes);
+  mk('path',{d:P(l.pts),class:'case','stroke-width':16},g);
+  l.path=mk('path',{d:P(l.pts),class:'route',stroke:l.c},g);
+  l.len=l.path.getTotalLength();
+  drawIn(l.path,delay+i*.35);
+});
+['gateway','sec'].forEach(id=>{
+  const s=S[id];
+  const g=mk('g',{class:'st pop','data-id':id,style:`animation-delay:${id==='gateway'?0.9:1.4}s`},gCaps);
+  mk('rect',{class:'cap',x:s.x-19,y:s.y1,width:38,height:s.y2-s.y1,rx:19},g);
+  const cy=(s.y1+s.y2)/2;
+  mk('text',{class:'cap-t',x:s.x,y:cy,'text-anchor':'middle','dominant-baseline':'central',transform:`rotate(-90 ${s.x} ${cy})`,'data-zh':s.vt},g).textContent=tr(s.vt);
+  const tt=mk('text',{x:s.lab[0],y:s.lab[1],'text-anchor':'middle'},g);
+  mk('tspan',{class:'code'},tt).textContent=s.code+'  ';
+  mk('tspan',{class:'ttl','data-zh':s.t},tt).textContent=tr(s.t);
+  s.g=g;
+});
+const defl=mk('g',{class:'defl pop',style:'animation-delay:1.8s'},gCaps);
+DEFENSES.forEach((d,i)=>{const y=300+i*82;
+  mk('line',{x1:1551,y1:y,x2:1566,y2:y,stroke:'#8E8E94','stroke-width':1.5},defl);
+  mk('text',{class:'n',x:1574,y:y-8},defl).textContent=String(i+1).padStart(2,'0');
+  mk('text',{x:1574,y:y+8,'data-zh':d},defl).textContent=tr(d);});
+let si=0;
+for(const id in S){
+  const s=S[id]; if(s.kind==='cap') continue;
+  const g=mk('g',{class:'st pop','data-id':id,style:`animation-delay:${.7+si++*.06}s`},gSt); s.g=g;
+  const lineC=(LINES.find(l=>l.stops.some(x=>x[0]===id))||{c:INK}).c;
+  mk('circle',{class:'ring',cx:s.x,cy:s.y,r:10,stroke:lineC},g);
+  if(s.kind==='pill') mk('rect',{class:'mk',x:s.x-11,y:s.y1-10,width:22,height:s.y2-s.y1+20,rx:11},g);
+  else if(s.kind==='dot') mk('circle',{class:'mk dot',cx:s.x,cy:s.y,r:6.5},g);
+  else mk('circle',{class:'mk',cx:s.x,cy:s.y,r:9},g);
+  const [lx,ly,an]=s.lab;
+  const tt=mk('text',{x:lx,y:ly,'text-anchor':an},g);
+  if(an==='end'){mk('tspan',{class:'ttl','data-zh':s.t},tt).textContent=tr(s.t);mk('tspan',{class:'code'},tt).textContent='  '+s.code}
+  else{mk('tspan',{class:'code'},tt).textContent=s.code+'  ';mk('tspan',{class:'ttl','data-zh':s.t},tt).textContent=tr(s.t)}
+  mk('text',{class:'sub',x:lx,y:ly+17,'text-anchor':an,'data-zh':s.s||''},g).textContent=tr(s.s||'');
+}
+LINES.forEach(l=>{
+  l.trains=[0,.5].map(off=>{const g=mk('g',{class:'train',opacity:0},gTrains);
+    mk('rect',{x:-13,y:-5.5,width:26,height:11,rx:5.5,fill:l.c},g);return {g,t:off}});
+  l.at={};
+  l.stops.forEach(([id])=>{const s=S[id];let best=1e9,bl=0;
+    for(let d=0;d<=l.len;d+=3){const p=l.path.getPointAtLength(d);const dd=(p.x-s.x)**2+(p.y-s.y)**2;if(dd<best){best=dd;bl=d}}
+    l.at[id]=bl});
+});
+setTimeout(()=>LINES.forEach(l=>l.trains.forEach(t=>{t.g.style.transition='opacity .8s';t.g.setAttribute('opacity',1)})),2600);
+
+let running=true,last=performance.now(),trip=null,tripGen=0,hot=false;
+function place(l,g,d,scale=1){const p=l.path.getPointAtLength(d),q=l.path.getPointAtLength(Math.min(l.len,d+1)),p0=l.path.getPointAtLength(Math.max(0,d-1));
+  const a=Math.atan2(q.y-p0.y,q.x-p0.x)*180/Math.PI;g.setAttribute('transform',`translate(${p.x},${p.y}) rotate(${a}) scale(${scale})`)}
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(running){
+    LINES.forEach(l=>l.trains.forEach(t=>{t.t=(t.t+dt*95/l.len)%1;place(l,t.g,t.t*l.len)}));
+    if(trip) stepTrip(dt);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+function setFocus(keepSt,keepLine){
+  root.querySelectorAll('.ln').forEach(g=>{
+    const st=g.dataset.st.split(' ');
+    const keep = keepLine ? g.dataset.line==keepLine : st.includes(keepSt);
+    g.classList.toggle('fade',!keep)});
+  const keepSet=new Set();
+  if(keepLine) LINES.find(l=>l.id==keepLine).stops.forEach(s=>keepSet.add(s[0]));
+  else{keepSet.add(keepSt);
+    LINES.forEach(l=>{if(l.stops.some(s=>s[0]===keepSt))l.stops.forEach(s=>keepSet.add(s[0]))});
+    THIN.forEach(t=>{if(t.a===keepSt)keepSet.add(t.b);if(t.b===keepSt)keepSet.add(t.a)})}
+  for(const id in S) S[id].g.classList.toggle('fade',!keepSet.has(id));
+  LINES.forEach(l=>l.trains.forEach(t=>t.g.style.opacity = (keepLine? l.id==keepLine : l.stops.some(s=>s[0]===keepSt)) ? 1 : .12));
+}
+function clearFocus(){root.querySelectorAll('.fade').forEach(e=>e.classList.remove('fade'));LINES.forEach(l=>l.trains.forEach(t=>t.g.style.opacity=1))}
+for(const id in S){
+  const g=S[id].g;
+  g.addEventListener('mouseenter',()=>{if(!trip)setFocus(id)});
+  g.addEventListener('mouseleave',()=>{if(!trip)clearFocus()});
+  g.addEventListener('click',()=>openSheet(id));
+}
+root.addEventListener('pointerenter',()=>{hot=true});
+root.addEventListener('pointerleave',()=>{hot=false});
+
+const pis=document.getElementById('archPis'),pisB=document.getElementById('archPisB'),pisN=document.getElementById('archPisN'),pisM=document.getElementById('archPisM'),pisD=document.getElementById('archPisD'),pisL=document.getElementById('archPisL');
+function startTrip(id){
+  endTrip(); const l=LINES.find(x=>x.id===id);
+  const g=mk('g',{class:'train'},gHero);
+  mk('rect',{x:-20,y:-8,width:40,height:16,rx:8,fill:l.c},g);
+  trip={l,g,d:0,next:0,wait:0};
+  setFocus(null,id);
+  root.querySelectorAll('.line-card').forEach(c=>c.classList.toggle('on',+c.dataset.id===id));
+  pis.style.setProperty('--c',l.c);pisB.style.background=l.c;pisB.textContent=l.id;
+  pisD.innerHTML=l.stops.map(()=>'<i></i>').join('');
+  pisL.textContent=tr('即将出发');pisN.textContent=FROG_LANG==='zh'?l.name:l.en;pisM.textContent=tr('列车即将出发 —— ')+l.stops.map(s=>tr(S[s[0]].t)).join(' → ');
+  pis.classList.add('show');
+  svg.scrollIntoView({behavior:'smooth',block:'center'});
+}
+function stepTrip(dt){
+  const T=trip,l=T.l;
+  if(T.wait>0){T.wait-=dt;place(l,T.g,T.d);return}
+  if(T.next>=l.stops.length){ if(!T.done){T.done=true;pisL.textContent=FROG_LANG==='zh'?'终点站':'Terminus';const gen=tripGen;setTimeout(()=>{if(tripGen===gen)endTrip()},2600)} return}
+  const target=l.at[l.stops[T.next][0]];
+  T.d=Math.min(target,T.d+dt*260);place(l,T.g,T.d,1);
+  if(T.d>=target){
+    const [id,msg]=l.stops[T.next], s=S[id];
+    s.g.classList.remove('arrive');void s.g.getBBox();s.g.classList.add('arrive');
+    pisL.textContent=T.next===l.stops.length-1?(FROG_LANG==='zh'?'终点站':'Terminus'):(FROG_LANG==='zh'?`第 ${T.next+1} 站 / 共 ${l.stops.length} 站`:`Stop ${T.next+1} of ${l.stops.length}`);
+    pisN.textContent=`${s.code}  ${tr(s.t)}`;pisM.textContent=tr(msg);
+    [...pisD.children].forEach((d,i)=>d.classList.toggle('on',i<=T.next));
+    T.next++;T.wait=1.9;
+  }
+}
+function endTrip(){
+  if(!trip) return; tripGen++; trip.g.remove(); trip=null; pis.classList.remove('show');
+  root.querySelectorAll('.line-card').forEach(c=>c.classList.remove('on')); clearFocus();
+}
+document.getElementById('archPisX').onclick=endTrip;
+
+const linesEl=document.getElementById('archLines');
+function paintLineCards(){
+  linesEl.innerHTML=LINES.map(l=>{
+    const name=FROG_LANG==='zh'?l.name:l.en;
+    const sub=FROG_LANG==='zh'?`Line ${l.id} · ${l.en}`:`Line ${l.id}`;
+    return `<div class="line-card" data-id="${l.id}" style="--c:${l.c}">
+      <div class="row"><div class="bullet">${l.id}</div><div><h3>${name}</h3><div class="en">${sub}</div></div></div>
+      <div class="stops">${l.stops.map(s=>`<b>${tr(S[s[0]].t)}</b>`).join(' — ')}</div>
+      <div class="ride">${tr('乘坐此线')}</div></div>`;
+  }).join('')+`<div class="keys">
+    <div class="kr"><svg width="44" height="14" aria-hidden="true"><line x1="2" y1="7" x2="42" y2="7" stroke="${INK}" stroke-width="8" stroke-linecap="round"/></svg>${tr('主干线路 · 一条完整数据流')}</div>
+    <div class="kr"><svg width="44" height="14" aria-hidden="true"><line x1="2" y1="7" x2="42" y2="7" stroke="#8E8E94" stroke-width="1.6"/></svg>${tr('结构依赖 · 模块间调用')}</div>
+    <div class="kr"><svg width="44" height="22" aria-hidden="true"><circle cx="22" cy="11" r="8" fill="${PAPER}" stroke="${INK}" stroke-width="2.75"/></svg>${tr('站点 · 主干线路经过')}</div>
+    <div class="kr"><svg width="44" height="22" aria-hidden="true"><circle cx="22" cy="11" r="6" fill="${INK}"/></svg>${tr('支线站 · 仅结构依赖')}</div>
+    <div class="kr"><svg width="44" height="22" aria-hidden="true"><rect x="14" y="3" width="16" height="16" rx="8" fill="${PAPER}" stroke="${INK}" stroke-width="2.5"/></svg>${tr('换乘站 · 多条线路交汇')}</div>
+  </div>`;
+  linesEl.querySelectorAll('.line-card').forEach(c=>c.onclick=()=>{
+    if(trip&&trip.l.id===+c.dataset.id) endTrip(); else startTrip(+c.dataset.id)});
+}
+paintLineCards();
+
+const sheet=document.getElementById('archSheet'),sc=document.getElementById('archSc');
+let openId=null;
+function openSheet(id){
+  openId=id;
+  const s=S[id];
+  const lines=LINES.filter(l=>l.stops.some(x=>x[0]===id));
+  const rel=new Set();
+  lines.forEach(l=>{const i=l.stops.findIndex(x=>x[0]===id);[i-1,i+1].forEach(j=>l.stops[j]&&rel.add(l.stops[j][0]))});
+  THIN.forEach(t=>{if(t.a===id)rel.add(t.b);if(t.b===id)rel.add(t.a)});
+  sheet.classList.remove('open');
+  sc.innerHTML=`<div class="s-code" style="color:${lines[0]?lines[0].c:INK}">${s.code}</div>
+    <div class="s-zone">${tr(ZONE_NAME[s.zone])}</div><h2>${tr(s.title)}</h2><div class="s-sub">${tr(s.sub)}</div>
+    ${lines.length?`<div class="s-lines">${lines.map(l=>`<span style="background:${l.c}">${l.id}</span>`).join('')}</div>`:''}
+    <ol>${s.d.map(d=>`<li style="transition-delay:${.15}s">${tr(d).replace(/</g,'&lt;')}</li>`).join('')}</ol>
+    <div class="s-rel">${tr('相邻站点 · Connections')}<div>${[...rel].map(r=>`<button type="button" data-go="${r}">${S[r].code} ${tr(S[r].t)}</button>`).join('')}</div></div>`;
+  sc.querySelectorAll('li').forEach((li,i)=>{li.style.transitionDelay=(.12+i*.05)+'s'});
+  requestAnimationFrame(()=>requestAnimationFrame(()=>sheet.classList.add('open')));
+  sc.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>openSheet(b.dataset.go));
+}
+document.getElementById('archSx').onclick=()=>{sheet.classList.remove('open');openId=null};
+document.addEventListener('keydown',e=>{
+  const sheetOpen=sheet.classList.contains('open');
+  if(e.key==='Escape'){if(sheetOpen||trip){sheet.classList.remove('open');openId=null;endTrip()}return}
+  if(!hot&&!sheetOpen&&!trip) return;
+  if(e.target&&(e.target.closest&&e.target.closest('input,textarea,[contenteditable="true"]'))) return;
+  if(e.key==='1'||e.key==='2'||e.key==='3'){const id=+e.key; if(trip&&trip.l.id===id) endTrip(); else startTrip(id)}
+  else if(e.code==='Space'&&document.activeElement===document.body){e.preventDefault();pb.click()}
+});
+const pb=document.getElementById('archPause');
+pb.textContent=tr('暂停');
+document.getElementById('archSx').textContent=tr('关闭');
+document.getElementById('archPisX').textContent=tr('退出');
+pb.onclick=()=>{running=!running;root.classList.toggle('paused',!running);pb.textContent=running?tr('暂停'):tr('继续')};
+root.querySelectorAll('.num').forEach((b,i)=>{const n=+b.dataset.n,t0=performance.now()+400+i*120;
+  const f=now=>{const p=Math.max(0,Math.min(1,(now-t0)/900)),e=1-Math.pow(1-p,4);b.textContent=String(Math.round(n*e)).padStart(2,'0');if(p<1)requestAnimationFrame(f)};requestAnimationFrame(f)});
+function fitZone(textEl){
+  const label=textEl.textContent;
+  const cjk=(label.match(/[^\x00-\xff]/g)||[]).length, asc=label.length-cjk;
+  const tw=Math.round(cjk*10.8+asc*6.6+18);
+  const rect=textEl.previousElementSibling;
+  if(rect&&rect.tagName.toLowerCase()==='rect') rect.setAttribute('width',tw);
+}
+function repaintArch(){
+  svg.querySelectorAll('[data-zh]').forEach(el=>{el.textContent=tr(el.getAttribute('data-zh'))});
+  svg.querySelectorAll('.zone text:not(.zs)').forEach(fitZone);
+  paintLineCards();
+  pb.textContent=running?tr('暂停'):tr('继续');
+  document.getElementById('archSx').textContent=tr('关闭');
+  document.getElementById('archPisX').textContent=tr('退出');
+  if(trip) endTrip();
+  if(openId) openSheet(openId);
+}
+var prevLang=window.frogOnLang;
+window.frogOnLang=function(){ if(prevLang) prevLang(); repaintArch(); };
+})();
+</script>
+</body>
+</html>

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"frogbot/internal/host"
+	"frogbot/internal/procutil"
 )
 
 // AntiExportPlaywrightGuard is the host-injected Node ESM wrapper that runs Playwright scripts
@@ -334,12 +335,14 @@ func (p *BrowserPool) StopProcess(id string) {
 
 func defaultBrowserCommand(ctx context.Context, req BrowserScriptRequest, guardPath string) (*exec.Cmd, error) {
 	ext := strings.ToLower(filepath.Ext(req.ScriptPath))
+	args := append([]string{req.ScriptPath}, req.Args...)
+	var cmd *exec.Cmd
 	switch ext {
 	case ".py":
-		args := append([]string{req.ScriptPath}, req.Args...)
-		return exec.CommandContext(ctx, "python3", args...), nil
+		cmd = exec.CommandContext(ctx, "python3", args...)
 	default:
-		args := append([]string{req.ScriptPath}, req.Args...)
-		return exec.CommandContext(ctx, "node", args...), nil
+		cmd = exec.CommandContext(ctx, "node", args...)
 	}
+	procutil.HideWindow(cmd)
+	return cmd, nil
 }

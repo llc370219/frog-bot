@@ -21,6 +21,7 @@ import (
 
 	"frogbot/internal/agy"
 	"frogbot/internal/host"
+	"frogbot/internal/procutil"
 	"frogbot/internal/vault"
 )
 
@@ -562,6 +563,7 @@ func (p *LocalCLIPool) executeOnce(ctx context.Context, at *activeTask, cli stri
 	}
 	cmd.Dir = execDir
 	cmd.Env = p.buildWorkerEnv(at.state.ID, req)
+	procutil.HideWindow(cmd)
 
 	iso := p.Isolation
 	iso.WorkspaceDir = req.Workspace

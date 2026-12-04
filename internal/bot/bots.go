@@ -58,6 +58,7 @@ type Bots struct {
 	sharedMu   sync.Mutex
 	deliveryMu sync.Mutex
 	calendarMu sync.Mutex
+	memoMu     sync.Mutex
 	network    *peerNetwork
 	relay      relayHub
 	closed     bool
@@ -553,6 +554,7 @@ func (bs *Bots) buildHandler() http.Handler {
 		}
 		writeJSON(w, map[string]bool{"ok": true}, err)
 	})
+	bs.mountMemoRoutes(mux)
 	mux.HandleFunc("/api/", http.NotFound)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "version": currentVersion(), "api_version": 1}, nil)

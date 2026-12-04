@@ -527,6 +527,11 @@ func (b *Bot) brief() string {
 		sb.WriteString(kbBrief)
 		sb.WriteString("\n")
 	}
+	if memo := strings.TrimSpace(b.memoBrief()); memo != "" {
+		sb.WriteString("\n")
+		sb.WriteString(memo)
+		sb.WriteString("\n")
+	}
 	return sb.String()
 }
 
@@ -769,7 +774,7 @@ func (b *Bot) chatTools() []onefrog.Tool {
 		quickRead(fileTools.Get("grep"), "search_files", "在工作区文件里用正则搜索内容，返回 文件:行号: 内容。"),
 		b.quickWrite(fileTools.Get("write_file")),
 		b.quickWrite(fileTools.Get("edit_file")),
-	}, append(append(append(b.secretTools(), b.scheduleTools()...), b.v2Tools()...), b.knowledgeTools(true)...)...)
+	}, append(append(append(append(append(b.secretTools(), b.scheduleTools()...), b.calendarTools()...), b.v2Tools()...), b.knowledgeTools(true)...), b.memoTools(true)...)...)
 }
 
 var fileTools = onefrog.NewRegistry(onefrog.DefaultTools()...)

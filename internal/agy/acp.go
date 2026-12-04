@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"frogbot/internal/procutil"
 )
 
 const maxRPCLine = 32 << 20 // 单条 JSON-RPC 消息上限 32 MiB
@@ -93,6 +95,7 @@ func startACPClient(exe string, acpArgs []string, wrapCmd func(*exec.Cmd) error,
 		acpArgs = []string{"acp"}
 	}
 	cmd := exec.Command(exe, acpArgs...)
+	procutil.HideWindow(cmd)
 	if wrapCmd != nil {
 		if err := wrapCmd(cmd); err != nil {
 			return nil, err

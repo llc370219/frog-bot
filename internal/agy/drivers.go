@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"frogbot/internal/procutil"
 )
 
 // ============================================================================
@@ -79,6 +81,7 @@ func (r *claudeSessionRunner) ensureStarted() error {
 	}
 
 	cmd := exec.Command(r.exe, args...)
+	procutil.HideWindow(cmd)
 	cmd.Dir = r.cwd
 	if r.wrapCmd != nil {
 		if err := r.wrapCmd(cmd); err != nil {
@@ -514,6 +517,7 @@ func startCodexClient(
 	onDead func(err error),
 ) (*codexClient, error) {
 	cmd := exec.Command(exe, "app-server")
+	procutil.HideWindow(cmd)
 	if wrapCmd != nil {
 		if err := wrapCmd(cmd); err != nil {
 			return nil, err
@@ -896,6 +900,7 @@ func (p *piSessionRunner) ensureStarted() error {
 		args = append(args, "--model", p.model)
 	}
 	cmd := exec.Command(p.exe, args...)
+	procutil.HideWindow(cmd)
 	cmd.Dir = p.cwd
 	if p.wrapCmd != nil {
 		if err := p.wrapCmd(cmd); err != nil {

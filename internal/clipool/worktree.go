@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"frogbot/internal/procutil"
 )
 
 const worktreesDirName = ".frog-worktrees"
@@ -70,6 +72,7 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	}
 	full := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
+	procutil.HideWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
