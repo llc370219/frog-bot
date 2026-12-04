@@ -282,6 +282,13 @@ private struct GeneralPane: View {
                 RowDivider()
                 FallbackClientUpdateRow()
 #endif
+                RowDivider()
+                FormRow(title: "适配服务端版本") {
+                    Text("v0.1.14+（推荐 v0.1.15-beta.1+）")
+                        .font(.system(size: 12.5))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.fg3)
+                }
             }
             .padding(.top, 16)
             Caption(text: "关掉窗口后，后台任务完成或需要你确认时仍会通知你。")

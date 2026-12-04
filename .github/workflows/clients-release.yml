@@ -1,0 +1,122 @@
+name: Clients Release
+
+# 独立客户端发布工作流（clients-v*，例如 clients-v0.1.15-beta.1）。
+# 始终保留 --latest=false，避免覆盖服务端 / macOS Sparkle 使用的 releases/latest。
+on:
+  push:
+    tags:
+      - 'clients-v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clients-release-${{ github.ref }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: clients/windows/package-lock.json
+      - name: 安装依赖并检查构建
+        working-directory: clients/windows
+        run: |
+          npm ci
+          npm run typecheck
+      - name: 打包 Windows 桌面端（便携 EXE + 免解压目录包）
+        working-directory: clients/windows
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^clients-v', ''
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron-builder --win --config electron-builder.yml "-c.extraMetadata.version=$ver"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $outDir = Join-Path $env:RUNNER_TEMP 'frog-windows'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $exe = Get-ChildItem -Path release -Filter 'frog-*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'Portable exe not found in clients/windows/release' }
+          Copy-Item -Path $exe.FullName -Destination (Join-Path $outDir $exe.Name) -Force
+
+          $stage = Join-Path $env:RUNNER_TEMP 'frog-win-stage'
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'frog') | Out-Null
+          Copy-Item -Path 'release\win-unpacked\*' -Destination (Join-Path $stage 'frog') -Recurse -Force
+          Compress-Archive -Path (Join-Path $stage 'frog') -DestinationPath (Join-Path $outDir "frog-$ver-win-x64.zip") -Force
+          Get-ChildItem $outDir | Format-Table Name,Length -AutoSize
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ runner.temp }}/frog-windows/
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 构建 macOS 客户端（Universal）
+        env:
+          FROG_MAC_UNIVERSAL: '1'
+          FROG_SPARKLE_PUBLIC_KEY: ${{ vars.FROG_SPARKLE_PUBLIC_KEY }}
+        run: |
+          full_ver="${GITHUB_REF_NAME#clients-v}"
+          mac_ver="${full_ver%%-*}"
+          FROG_VERSION="$mac_ver" bash clients/macos/scripts/build-app.sh
+          out="$RUNNER_TEMP/frog-macos"
+          mkdir -p "$out"
+          ditto -c -k --sequesterRsrc --keepParent clients/macos/build/frog.app "$out/frog-${full_ver}-macos-universal.zip"
+          ls -lh "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: ${{ runner.temp }}/frog-macos/
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: 发布客户端到 GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          channel=(--latest=false)
+          case "$tag" in
+            *-*) channel=(--prerelease --latest=false) ;;
+          esac
+          (
+            cd out
+            rm -f SHA256SUMS
+            sha256sum -- * > SHA256SUMS
+          )
+          if state="$(gh release view "$tag" --json isDraft --jq .isDraft)"; then
+            if [[ "$state" != true ]]; then
+              echo "Release $tag is already published."
+              exit 0
+            fi
+          else
+            notes=(--generate-notes)
+            if [[ -f ".github/release-notes/$tag.md" ]]; then
+              notes=(--notes-file ".github/release-notes/$tag.md")
+            fi
+            gh release create "$tag" --verify-tag --draft --title "frog $tag" "${notes[@]}"
+          fi
+          gh release upload "$tag" out/* --clobber
+          gh release edit "$tag" --draft=false "${channel[@]}"

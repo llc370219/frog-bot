@@ -16,7 +16,13 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import type { AppearancePref, UpdateStatus } from '@shared/types'
+import type { UpdateStatus } from '@shared/types'
+import {
+  COMPATIBLE_SERVER_LABEL,
+  COMPATIBLE_SERVER_NOTE,
+  evaluateServerCompatibility,
+  RECOMMENDED_SERVER_VERSION
+} from '@shared/version'
 import { api } from '../core/api'
 import { useApp, type ServerRuntime } from '../core/appStore'
 import { ChannelsPane } from './ChannelsPane'
@@ -242,22 +248,9 @@ function GeneralPane() {
         <div className="form-row">
           <div style={{ fontSize: 13 }}>外观主题</div>
           <div className="segmented">
-            {(
-              [
-                ['system', '跟随系统'],
-                ['light', '浅色'],
-                ['dark', '深色']
-              ] as [AppearancePref, string][]
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={prefs.appearance === id ? 'is-on' : ''}
-                onClick={() => updatePrefs({ appearance: id })}
-              >
-                {label}
-              </button>
-            ))}
+            <button type="button" className="is-on" onClick={() => updatePrefs({ appearance: 'dark' })}>
+              深色
+            </button>
           </div>
         </div>
       </div>
@@ -286,6 +279,15 @@ function GeneralPane() {
               {checking ? <Spinner size={12} /> : <RefreshCw size={12} />} 检查更新
             </button>
           </div>
+        </div>
+        <div className="form-row">
+          <div>
+            <div style={{ fontSize: 13 }}>适配服务端版本</div>
+            <div style={{ fontSize: 11.5, color: 'var(--fg3)', marginTop: 2 }}>{COMPATIBLE_SERVER_NOTE}</div>
+          </div>
+          <span className="mono" style={{ fontSize: 12, color: 'var(--fg2)', whiteSpace: 'nowrap' }}>
+            {COMPATIBLE_SERVER_LABEL}
+          </span>
         </div>
       </div>
     </div>
@@ -401,11 +403,27 @@ function ServerPane({
   onRemoved: () => void
 }) {
   const { setModal, logoutServer, removeServer, refreshServer } = useApp()
-  const [updateChannel, setUpdateChannel] = useState<'stable' | 'beta'>('stable')
+  const [updateChannel, setUpdateChannel] = useState<'stable' | 'beta'>('beta')
   const [updateInfo, setUpdateInfo] = useState<UpdateStatus | null>(null)
   const [targetVersion, setTargetVersion] = useState('')
   const [updating, setUpdating] = useState(false)
   const [updateMsg, setUpdateMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    void window.frog.windowControls.getAppVersion().then((v) => {
+      if (v && !v.includes('-')) setUpdateChannel('stable')
+    })
+  }, [])
+
+  const compat = evaluateServerCompatibility(updateInfo?.current)
+  const compatColor =
+    compat.status === 'compatible' || compat.status === 'dev'
+      ? 'var(--ok)'
+      : compat.status === 'partial'
+        ? 'var(--warn)'
+        : compat.status === 'outdated'
+          ? 'var(--danger)'
+          : 'var(--fg3)'
 
   const localBots = server.devices.find((d) => d.id === 'local')?.bots ?? []
   const totalBots = server.devices.reduce((acc, d) => acc + d.bots.length, 0)
@@ -587,8 +605,28 @@ function ServerPane({
           </div>
           <div className="form-row">
             <div>
-              <div style={{ fontSize: 12.5 }}>当前版本：{updateInfo?.current || '未知'}</div>
-              {updateMsg ? <div style={{ fontSize: 11.5, color: 'var(--fg3)', marginTop: 2 }}>{updateMsg}</div> : null}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12.5 }}>
+                  当前版本：<span className="mono">{updateInfo?.current || '未知'}</span>
+                </span>
+                {updateInfo?.current ? (
+                  <span
+                    className="chip"
+                    style={{
+                      height: 19,
+                      fontSize: 11,
+                      color: compatColor,
+                      borderColor: 'var(--line)'
+                    }}
+                  >
+                    {compat.label}
+                  </span>
+                ) : null}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--fg3)', marginTop: 3 }}>
+                {updateInfo?.current ? compat.detail : `适配服务端：推荐 ${RECOMMENDED_SERVER_VERSION}+`}
+              </div>
+              {updateMsg ? <div style={{ fontSize: 11.5, color: 'var(--fg2)', marginTop: 3 }}>{updateMsg}</div> : null}
             </div>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               {updateInfo?.releases && updateInfo.releases.length > 0 ? (

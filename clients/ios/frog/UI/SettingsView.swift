@@ -149,6 +149,10 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("frog").font(.headline).foregroundStyle(Theme.fg)
                             Text("客户端 v\(version)").font(.subheadline).monospacedDigit().foregroundStyle(Theme.fg3)
+                            Text("适配服务端 v0.1.14+（推荐 v0.1.15-beta.1+）")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.fg4)
                             if !developerMode && versionTapCount >= 4 {
                                 Text("再点 \(7 - versionTapCount) 次开启开发者模式")
                                     .font(.caption2)

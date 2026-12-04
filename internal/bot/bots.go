@@ -564,7 +564,7 @@ func (bs *Bots) buildHandler() http.Handler {
 	mux.HandleFunc("GET /api/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{
 			"api_version": 1, "version": currentVersion(),
-			"clients": []string{"ios", "macos"},
+			"clients": []string{"ios", "macos", "windows"},
 			"auth":    map[string]any{"session": "cookie", "status_path": "/api/auth/me"},
 			"events":  map[string]any{"transport": "sse", "ws": "/api/v2/ws", "resume": "Last-Event-ID", "heartbeat_sec": 20},
 			"v2":      map[string]any{"ws": "/api/v2/ws", "status": "/api/v2/status", "doctor": "/api/v2/doctor", "mesh": "/api/v2/mesh/peers"},

@@ -1,15 +1,23 @@
-import React, { useState } from 'react'
-import { Check, Copy, Moon, Plus, Radar, Server, Sun } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Check, Copy, Plus, Radar, Server } from 'lucide-react'
+import { COMPATIBLE_SERVER_LABEL, evaluateServerCompatibility } from '@shared/version'
 import { useApp } from '../core/appStore'
 import { Spinner, WindowControls } from './UIPrimitives'
 
-const INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.sh | bash'
+const INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/llc370219/frog-bot/main/scripts/install.sh | CHANNEL=beta bash'
 
 export function FirstRunView() {
-  const { detectedLocal, scanningLocal, localScanMessage, resolvedTheme, updatePrefs, scanLocalNow, setModal, addServer } = useApp()
+  const { detectedLocal, scanningLocal, localScanMessage, scanLocalNow, setModal, addServer } = useApp()
   const [connectingLocal, setConnectingLocal] = useState(false)
   const [copied, setCopied] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [appVersion, setAppVersion] = useState('')
+
+  useEffect(() => {
+    void window.frog.windowControls.getAppVersion().then(setAppVersion)
+  }, [])
+
+  const localCompat = detectedLocal?.version ? evaluateServerCompatibility(detectedLocal.version) : null
 
   const connectLocal = async () => {
     if (!detectedLocal) return
@@ -38,14 +46,6 @@ export function FirstRunView() {
     <div className="first-run">
       <header className="topbar" style={{ background: 'var(--canvas)', borderBottomColor: 'transparent' }}>
         <div className="topbar-spacer" />
-        <button
-          type="button"
-          className="icon-btn"
-          title={resolvedTheme === 'dark' ? '切换浅色模式' : '切换深色模式'}
-          onClick={() => updatePrefs({ appearance: resolvedTheme === 'dark' ? 'light' : 'dark' })}
-        >
-          {resolvedTheme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-        </button>
         <WindowControls />
       </header>
 
@@ -63,6 +63,9 @@ export function FirstRunView() {
           <p style={{ margin: 0, color: 'var(--fg3)', fontSize: 15, lineHeight: 1.6 }}>
             连接你的本机或远程 Frog 宿主机，使用多 Bot 协同对话、Coding 工作台、定时日程与专属资料库。
           </p>
+          <div className="mono" style={{ marginTop: 8, fontSize: 12, color: 'var(--fg4)' }}>
+            客户端 v{appVersion || '0.1.15-beta.1'} · 适配服务端：{COMPATIBLE_SERVER_LABEL}
+          </div>
         </div>
 
         {detectedLocal ? (
@@ -84,6 +87,7 @@ export function FirstRunView() {
                 <div className="mono" style={{ fontSize: 13, color: 'var(--fg3)' }}>
                   {detectedLocal.url}
                   {detectedLocal.version ? ` · ${detectedLocal.version}` : ''}
+                  {localCompat ? ` · ${localCompat.label}` : ''}
                 </div>
               </div>
             </div>
@@ -126,7 +130,7 @@ export function FirstRunView() {
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-            <span style={{ fontSize: 13, color: 'var(--fg3)' }}>Linux / macOS 一键部署服务端</span>
+            <span style={{ fontSize: 13, color: 'var(--fg3)' }}>Linux / macOS 一键部署 Beta 服务端</span>
             <button
               type="button"
               className="pill-btn quiet compact"

@@ -898,7 +898,7 @@ func runPair(env cliEnv, noQR, plain, autoStart bool) error {
 	}
 	fmt.Printf("\n  连接码（有效期至 %s，10 分钟内有效）：\n", pair.ExpiresAt.Local().Format("15:04:05"))
 	fmt.Printf("  %s\n\n", pair.PairCode)
-	fmt.Println("  在 iOS / macOS 客户端点击「扫码 / 粘贴连接码」即可端到端加密接入。")
+	fmt.Println("  在 iOS / macOS / Windows 客户端点击「扫码 / 粘贴连接码」即可端到端加密接入。")
 	fmt.Println()
 	return nil
 }

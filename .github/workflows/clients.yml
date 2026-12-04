@@ -55,3 +55,19 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios \
             CODE_SIGNING_ALLOWED=NO build | tail -40
           test "${PIPESTATUS[0]}" = 0
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: clients/windows/package-lock.json
+      - run: npm ci
+        working-directory: clients/windows
+      - run: npm run typecheck
+        working-directory: clients/windows
+      - run: npm run build
+        working-directory: clients/windows

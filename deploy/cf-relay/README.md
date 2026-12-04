@@ -18,7 +18,7 @@
    npx wrangler secret put RELAY_TOKEN
    ```
 
-然后回到家里 Win / Mac 的 Frog Bot 网页端 **「设置 → 远程连接」**：
+然后回到家里 Win / Mac 的终端执行 `frog config` 配置自建中继地址与令牌：
 - 模式选 **「E2EE 盲中继（推荐）」**；
 - 填入上面的 `wss://.../ws` 和令牌并保存；
 - 点击 **「添加设备」** 生成二维码，用 iOS / macOS 客户端扫码即可实现 **同 Wi-Fi 局域网直连 + 出门 4G/5G 无感切 WSS 443 端到端加密穿透**！

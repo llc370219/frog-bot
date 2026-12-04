@@ -5,6 +5,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   Notification,
   protocol,
   shell,
@@ -16,6 +17,7 @@ import https from 'node:https'
 import { basename, join, normalize, resolve } from 'node:path'
 import type { GatewayEventPayload, HttpRequestOptions, StreamEventPayload } from '../shared/ipc'
 import type { AppPreferences, GatewayFrame, ServerConfig } from '../shared/types'
+import { isSemverNewer, parseSemver } from '../shared/version'
 import { parseE2EEUri } from './e2ee'
 import { GatewayManager } from './gateway'
 import {
@@ -38,6 +40,7 @@ if (process.platform === 'win32') {
   app.commandLine.appendSwitch('disable-direct-composition')
   app.commandLine.appendSwitch('disable-features', 'HlgPqSdrRelative')
 }
+nativeTheme.themeSource = 'dark'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -223,10 +226,10 @@ function createWindow(): void {
   }
 }
 
-function fetchLatestGithubRelease(): Promise<{ tag?: string; url?: string; error?: string }> {
+function fetchLatestGithubRelease(includePrerelease: boolean): Promise<{ tag?: string; url?: string; error?: string }> {
   return new Promise((resolvePromise) => {
     const req = https.get(
-      'https://api.github.com/repos/llc370219/frog-bot/releases/latest',
+      'https://api.github.com/repos/llc370219/frog-bot/releases?per_page=25',
       {
         headers: {
           'User-Agent': 'frog-windows',
@@ -243,11 +246,39 @@ function fetchLatestGithubRelease(): Promise<{ tag?: string; url?: string; error
             return
           }
           try {
-            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            const list = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Array<{
               tag_name?: string
               html_url?: string
+              draft?: boolean
+              prerelease?: boolean
+              assets?: Array<{ name?: string }>
+            }>
+            if (!Array.isArray(list)) {
+              resolvePromise({ error: '解析版本信息失败' })
+              return
             }
-            resolvePromise({ tag: parsed.tag_name, url: parsed.html_url })
+            const candidates = list.filter((rel) => {
+              if (!rel || rel.draft || !rel.tag_name) return false
+              if (!parseSemver(rel.tag_name)) return false
+              const isPre = Boolean(rel.prerelease) || rel.tag_name.includes('-')
+              if (!includePrerelease && isPre) return false
+              const hasWinAsset = (rel.assets ?? []).some((a) =>
+                /(win|windows).*\.(exe|zip)$/i.test(a.name ?? '')
+              )
+              return hasWinAsset || rel.tag_name.startsWith('clients-v')
+            })
+            let best: { tag: string; url?: string } | null = null
+            for (const rel of candidates) {
+              const tag = rel.tag_name!
+              if (!best || isSemverNewer(best.tag, tag)) {
+                best = { tag, url: rel.html_url }
+              }
+            }
+            if (!best) {
+              resolvePromise({})
+              return
+            }
+            resolvePromise({ tag: best.tag, url: best.url })
           } catch {
             resolvePromise({ error: '解析版本信息失败' })
           }
@@ -353,13 +384,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle('frog:win:version', () => app.getVersion())
   ipcMain.handle('frog:win:check-release', async () => {
     const current = app.getVersion()
-    const latest = await fetchLatestGithubRelease()
+    const includePrerelease = current.includes('-')
+    const latest = await fetchLatestGithubRelease(includePrerelease)
     if (latest.error || !latest.tag) {
       return { current, hasUpdate: false, error: latest.error }
     }
-    const cleanLatest = latest.tag.replace(/^v/i, '')
-    const cleanCur = current.replace(/^v/i, '')
-    const hasUpdate = cleanLatest !== cleanCur && !cleanCur.includes('dev')
+    const hasUpdate = !current.includes('dev') && isSemverNewer(current, latest.tag)
     return { current, latest: latest.tag, releaseUrl: latest.url, hasUpdate }
   })
 

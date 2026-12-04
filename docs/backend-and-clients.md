@@ -1,6 +1,6 @@
 # 后端与原生客户端
 
-frog 的原生客户端共用纯 Go 后端：macOS（SwiftUI）和 iOS / iPadOS（SwiftUI）。各客户端连接同一服务器时，共享 Bot、聊天、Coding 工作台、日程、专属资料库、目标与规划、任务、审批和文件。（Web 前端已全量弃用。）
+frog 的多端客户端共用纯 Go 后端：macOS（SwiftUI）、Windows（TypeScript + React + Electron，Beta）和 iOS / iPadOS（SwiftUI）。各客户端连接同一服务器时，共享 Bot、聊天、Coding 工作台、个人日程、Bot 定时任务、全局备忘录、专属资料库、目标与规划、任务、审批和文件。（Web 前端已全量弃用。）
 
 当前产品边界：单管理员，不是多租户 SaaS。模型和 CLI 在后端宿主机运行，客户端不需要保存模型密钥。
 
@@ -20,13 +20,17 @@ go build -o bin/frogbot ./cmd/frogbot
 ## 客户端构建
 
 - macOS 支持 macOS 14 及更新版本。在 `clients/macos/` 运行 `bash scripts/build-app.sh`，输出 `clients/macos/build/frog.app`。参见 [macOS 构建说明](../clients/macos/README.md)。
+- Windows（Beta）支持 Windows 10/11 x64，基于 TypeScript + React + Electron。在 `clients/windows/` 运行 `npm ci && npm run dist:win`，输出便携 `.exe` 与免解压目录包。参见 [Windows 构建说明](../clients/windows/README.md)。
 - iOS / iPadOS 支持 18 及更新版本。用 Xcode 打开 `clients/ios/frog.xcodeproj`，选自己的开发者账号签名后装到设备上。参见 [iOS 构建说明](../clients/ios/README.md)。
 
 所有客户端共用的应用图标、Bot 头像和 Agent CLI 图标位于仓库根目录 `assets/`。
 
-每次推送会运行 Go 测试和竞态检查，并构建 macOS 客户端和 iOS 模拟器版本。参见 [构建工作流](../.github/workflows/clients.yml)。
+每次推送会运行 Go 测试和竞态检查，并构建 macOS、Windows 和 iOS 模拟器版本。参见 [构建工作流](../.github/workflows/clients.yml)。
 
-推送正式版标签 `vX.Y.Z` 后，GitHub Actions 会等服务端和 macOS 客户端构建通过，再将安装包一并发布。参见 [发布工作流](../.github/workflows/release.yml)。
+发布标签约定：
+- 服务端正式版 `vX.Y.Z`：由 [release.yml](../.github/workflows/release.yml) 构建 Go 服务端全平台包与签名 macOS 客户端并设为 Latest。
+- 服务端测试版 `vX.Y.Z-beta.N`：由 [release.yml](../.github/workflows/release.yml) 仅构建 Go 服务端全平台包并发布为 Pre-release（不覆盖 Latest）。
+- 客户端独立发布 / 测试版 `clients-vX.Y.Z-beta.N`：由 [clients-release.yml](../.github/workflows/clients-release.yml) 构建 Windows 便携版与 macOS Universal 包，并发布为 Pre-release（始终 `--latest=false`）。
 
 发布前在 GitHub 仓库的「Settings → Secrets and variables → Actions」配置签名材料。
 
@@ -73,7 +77,7 @@ Compose 默认只将 8080 映射到宿主机 `127.0.0.1`，避免把 HTTP 接口
 
 JSON 接口在修改状态前校验完整对象、类型及大小（通常最多 1 MiB，个别接口更小）。附件单文件最多 25 MiB，每请求总计最多 26 MiB、16 个文件；中断或错误的 multipart 会回滚本次已写入文件。SSE 每 20 秒心跳，历史补发后有 replay.done 标记，客户端不需要轮询聊天记录。
 
-## 客户端 Bot 互联（macOS / iOS）
+## 客户端 Bot 互联（macOS / Windows / iOS）
 
 一个客户端里登录了几台服务器时，可以让这些服务器上的聊天 Bot 互相发文字：问对方记得什么，或者托付一件事，由对方在它自己的机器上决定做不做、怎么做。
 

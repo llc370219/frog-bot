@@ -31,22 +31,15 @@ coverage/
 *.test
 *.out
 /bin/
-clients/windows/Frog/bin/
-clients/windows/Frog/obj/
+clients/windows/out/
+clients/windows/release/
 /clients/ios/Frameworks/
 /frogbot
 /frog-bot
-/onefrog
-/onefrog-agent
-/onefrog-server
 # Editor/OS files
 .DS_Store
 .idea/
 .vscode/
-.gradle/
 .build/
 xcuserdata/
 clients/ios/frog.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-clients/android/local.properties
-*.jks
-*.keystore

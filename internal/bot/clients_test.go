@@ -90,7 +90,7 @@ func TestClientsShareAuthenticatedMessagesAndResumeEvents(t *testing.T) {
 		Version int      `json:"api_version"`
 		Clients []string `json:"clients"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&caps); err != nil || caps.Version != 1 || len(caps.Clients) != 2 {
+	if err := json.NewDecoder(resp.Body).Decode(&caps); err != nil || caps.Version != 1 || len(caps.Clients) != 3 {
 		t.Fatalf("invalid capabilities: %+v, %v", caps, err)
 	}
 	resp.Body.Close()

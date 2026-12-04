@@ -7,7 +7,7 @@ import type { AppPreferences, PersistedState, ServerConfig } from '../shared/typ
 export const DEFAULT_PREFS: AppPreferences = {
   keepRunning: true,
   openAtLogin: false,
-  appearance: 'system',
+  appearance: 'dark',
   notifyApproval: true,
   notifyTask: true,
   notifyReply: true,
@@ -58,6 +58,7 @@ class LocalStore {
       if (!existsSync(this.statePath)) return fallback
       const raw = JSON.parse(readFileSync(this.statePath, 'utf8')) as Partial<PersistedState>
       const mergedPrefs = { ...DEFAULT_PREFS, ...(raw.prefs ?? {}) }
+      mergedPrefs.appearance = 'dark'
       if (mergedPrefs.leftWidth < 290) mergedPrefs.leftWidth = 310
       if (mergedPrefs.rightWidth < 340) mergedPrefs.rightWidth = 368
       return {

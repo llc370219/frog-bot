@@ -83,7 +83,7 @@ const EMPTY_V2: V2ServerState = {
 const DEFAULT_PREFS: AppPreferences = {
   keepRunning: true,
   openAtLogin: false,
-  appearance: 'system',
+  appearance: 'dark',
   notifyApproval: true,
   notifyTask: true,
   notifyReply: true,
@@ -170,9 +170,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loaded, setLoaded] = useState(false)
   const [servers, setServers] = useState<ServerRuntime[]>([])
   const [prefs, setPrefs] = useState<AppPreferences>(DEFAULT_PREFS)
-  const [systemDark, setSystemDark] = useState(() =>
-    typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true
-  )
   const [relay, setRelay] = useState<RelayConfigState>({
     enabled: false,
     offServers: [],
@@ -209,16 +206,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   botRouteRef.current = botRoute
   workspaceModeRef.current = prefs.workspaceMode
 
-  // Watch OS color scheme
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches)
-    mq.addEventListener('change', listener)
-    return () => mq.removeEventListener('change', listener)
-  }, [])
-
-  const resolvedTheme: 'dark' | 'light' =
-    prefs.appearance === 'system' ? (systemDark ? 'dark' : 'light') : prefs.appearance
+  // Lock to dark mode while light/system appearance options are hidden on Windows
+  const resolvedTheme: 'dark' | 'light' = 'dark'
 
   const updatePrefs = useCallback((patch: Partial<AppPreferences>) => {
     setPrefs((prev) => {
