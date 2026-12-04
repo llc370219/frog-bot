@@ -64,7 +64,7 @@ export function FirstRunView() {
             连接你的本机或远程 Frog 宿主机，使用多 Bot 协同对话、Coding 工作台、定时日程与专属资料库。
           </p>
           <div className="mono" style={{ marginTop: 8, fontSize: 12, color: 'var(--fg4)' }}>
-            客户端 v{appVersion || '0.1.15-beta.1'} · 适配服务端：{COMPATIBLE_SERVER_LABEL}
+            客户端 v{appVersion || '0.1.15'} · 适配服务端：{COMPATIBLE_SERVER_LABEL}
           </div>
         </div>
 

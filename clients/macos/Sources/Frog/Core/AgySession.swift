@@ -1026,4 +1026,26 @@ final class AgyChatSession {
         if !out["mode"].str.isEmpty { self.mode = out["mode"].str }
         if !out["model"].str.isEmpty { self.model = out["model"].str }
     }
+
+    func uploadProjectFile(projectID: String, file: URL) async throws -> Attachment {
+        let pid = projectID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? projectID
+        return try await client.upload("/api/agy/projects/\(pid)/uploads", file: file)
+    }
+
+    func uploadProjectData(projectID: String, name: String, data: Data) async throws -> Attachment {
+        let pid = projectID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? projectID
+        return try await client.upload("/api/agy/projects/\(pid)/uploads", name: name, data: data)
+    }
+
+    func readProjectFile(projectID: String?, root: String?, path: String) async throws -> Data {
+        var qs: [URLQueryItem] = [URLQueryItem(name: "path", value: path)]
+        if let root, !root.isEmpty { qs.append(URLQueryItem(name: "root", value: root)) }
+        let useFlat = (root != nil && !(root ?? "").isEmpty) || projectID == nil || (projectID ?? "").isEmpty || (projectID ?? "").hasPrefix("cwd:")
+        if useFlat {
+            if let pid = projectID, !pid.isEmpty { qs.append(URLQueryItem(name: "project_id", value: pid)) }
+            return try await client.data("/api/agy/files", query: qs)
+        }
+        let pid = (projectID ?? "").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? (projectID ?? "")
+        return try await client.data("/api/agy/projects/\(pid)/files", query: qs)
+    }
 }

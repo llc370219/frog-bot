@@ -181,32 +181,15 @@ private struct PlanRow: View {
     }
 
     private var detail: String {
-        var parts: [String] = []
-        switch plan.kind ?? "" {
-        case "once": parts.append("单次" + (plan.at_local.map { " · \($0)" } ?? ""))
-        case "daily": parts.append("每天 " + time)
-        case "weekly":
-            let names = ["日", "一", "二", "三", "四", "五", "六"]
-            let days = (plan.weekdays ?? []).compactMap { $0 >= 0 && $0 < 7 ? "周" + names[$0] : nil }.joined(separator: "、")
-            parts.append((days.isEmpty ? "每周" : days) + " " + time)
-        case "interval": parts.append("按间隔重复")
-        default: if let k = plan.kind, !k.isEmpty { parts.append(k) }
-        }
+        var parts: [String] = [Fmt.formatScheduleRule(plan)]
         if !plan.enabled {
             parts.append("已暂停")
         } else if let next = plan.next_run_local, !next.isEmpty {
             parts.append("下次：\(next)")
         }
-        if let st = plan.last_status, !st.isEmpty { parts.append("上次：\(statusText(st))") }
+        if let st = Fmt.formatScheduleStatusZh(plan.last_status) {
+            parts.append("上次：\(st.text)")
+        }
         return parts.joined(separator: " · ")
-    }
-
-    private var time: String {
-        guard let h = plan.hour else { return "" }
-        return String(format: "%02d:%02d", h, plan.minute ?? 0)
-    }
-
-    private func statusText(_ s: String) -> String {
-        ["ok": "成功", "succeeded": "成功", "completed": "成功", "failed": "失败", "expired": "过期", "needs_verify": "待确认", "skipped": "跳过"][s] ?? s
     }
 }

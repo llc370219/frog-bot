@@ -101,6 +101,14 @@ enum Fmt {
     /// 把一次工具调用翻译成人话，例如“读取 README.md”“运行测试”
     static func describe(_ tool: String, _ args: JSON) -> (verb: String, target: String) {
         switch tool {
+        case "list_memos": return ("查阅备忘录", args["query"].string ?? "")
+        case "read_memo": return ("读取备忘录", args["id"].string ?? "")
+        case "update_memo": return ("更新备忘录", args["title"].string ?? args["id"].string ?? "")
+        case "create_memo": return ("新建备忘录", args["title"].string ?? "")
+        case "list_calendar_events", "create_calendar_event", "update_calendar_event", "delete_calendar_event":
+            return ("管理个人日程", args["title"].string ?? "")
+        case "list_schedules", "get_schedule", "create_schedule", "update_schedule", "pause_schedule", "resume_schedule", "delete_schedule", "run_schedule_now":
+            return ("管理定时任务", args["title"].string ?? "")
         case "run_agent_cli": return ("运行", args["cli"].string ?? "外部 Agent")
         case "read_file": return ("读取", base(args["path"].str))
         case "write_file": return ("写入", base(args["path"].str))
@@ -151,5 +159,113 @@ enum Fmt {
             return "正在\(verb)\(rest)…"
         }
         return label + "…"
+    }
+
+    // MARK: - 6 模式定时任务规则格式化（对齐 Windows / macOS）
+
+    static func describeWeekdaysZh(_ days: [Int]?) -> String {
+        guard let days, !days.isEmpty else { return "" }
+        let set = Set(days)
+        if set == Set([1, 2, 3, 4, 5]) { return "工作日" }
+        if set == Set([0, 6]) { return "周末" }
+        let names = ["日", "一", "二", "三", "四", "五", "六"]
+        let ordered = [1, 2, 3, 4, 5, 6, 0].filter { set.contains($0) }
+        return "每" + ordered.map { "周" + names[$0] }.joined(separator: "、")
+    }
+
+    static func formatScheduleRule(
+        kind: String?,
+        summary: String?,
+        atLocal: String?,
+        hour: Int?,
+        minute: Int?,
+        weekdays: [Int]?,
+        monthDays: [Int]?,
+        intervalMinutes: Int?,
+        windowStart: String?,
+        windowEnd: String?,
+        cronExpr: String?
+    ) -> String {
+        if let s = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+            return s
+        }
+        let hhmm = String(format: "%02d:%02d", hour ?? 9, minute ?? 0)
+        switch (kind ?? "").lowercased() {
+        case "once":
+            let at = (atLocal ?? "").prefix(16)
+            return "单次 \(at.isEmpty ? hhmm : String(at))"
+        case "daily":
+            return "每天 \(hhmm)"
+        case "weekly":
+            let wd = describeWeekdaysZh(weekdays)
+            return "\(wd.isEmpty ? "每周" : wd) \(hhmm)"
+        case "monthly":
+            let ds = (monthDays ?? []).sorted().map(String.init).joined(separator: "、")
+            return "每月 \(ds.isEmpty ? "1" : ds) 日 \(hhmm)"
+        case "interval":
+            let mins = max(1, intervalMinutes ?? 15)
+            let freq = (mins >= 60 && mins % 60 == 0) ? "每 \(mins / 60) 小时" : "每 \(mins) 分钟"
+            var parts: [String] = []
+            let wd = describeWeekdaysZh(weekdays)
+            if !wd.isEmpty { parts.append(wd) }
+            if let ws = windowStart, !ws.isEmpty, let we = windowEnd, !we.isEmpty {
+                parts.append("\(ws)–\(we)")
+            }
+            parts.append(freq)
+            return parts.joined(separator: " ")
+        case "cron":
+            let expr = (cronExpr ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return "Cron · \(expr.isEmpty ? "* * * * *" : expr)"
+        default:
+            let k = kind ?? ""
+            return k.isEmpty ? "定时任务" : k
+        }
+    }
+
+    static func formatScheduleRule(_ s: Schedule) -> String {
+        formatScheduleRule(
+            kind: s.kind,
+            summary: s.summary,
+            atLocal: s.at_local,
+            hour: s.hour,
+            minute: s.minute,
+            weekdays: s.weekdays,
+            monthDays: s.month_days,
+            intervalMinutes: s.interval_minutes,
+            windowStart: s.window_start,
+            windowEnd: s.window_end,
+            cronExpr: s.cron_expr
+        )
+    }
+
+    static func formatScheduleRule(_ s: AggregatedSchedule) -> String {
+        formatScheduleRule(
+            kind: s.kind,
+            summary: s.summary,
+            atLocal: s.at_local,
+            hour: s.hour,
+            minute: s.minute,
+            weekdays: s.weekdays,
+            monthDays: s.month_days,
+            intervalMinutes: s.interval_minutes,
+            windowStart: s.window_start,
+            windowEnd: s.window_end,
+            cronExpr: s.cron_expr
+        )
+    }
+
+    enum ScheduleStatusTone { case neutral, ok, warn, danger }
+
+    static func formatScheduleStatusZh(_ status: String?) -> (text: String, tone: ScheduleStatusTone)? {
+        switch (status ?? "").lowercased() {
+        case "completed", "ok", "succeeded": return ("已完成", .ok)
+        case "dispatched", "claimed": return ("执行中", .ok)
+        case "failed": return ("失败", .danger)
+        case "needs_verify": return ("待核实", .warn)
+        case "skipped_overlap": return ("重叠跳过", .neutral)
+        case "skipped_misfire": return ("过点跳过", .neutral)
+        case "expired": return ("已过期", .neutral)
+        default: return nil
+        }
     }
 }

@@ -149,10 +149,14 @@ struct SettingsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("frog").font(.headline).foregroundStyle(Theme.fg)
                             Text("客户端 v\(version)").font(.subheadline).monospacedDigit().foregroundStyle(Theme.fg3)
-                            Text("适配服务端 v0.1.14+（推荐 v0.1.15-beta.1+）")
+                            Text("适配服务端：\(VersionCompat.compatibleServerLabel)")
                                 .font(.caption)
                                 .monospacedDigit()
+                                .foregroundStyle(Theme.fg3)
+                            Text(VersionCompat.compatibleServerNote)
+                                .font(.caption2)
                                 .foregroundStyle(Theme.fg4)
+                                .fixedSize(horizontal: false, vertical: true)
                             if !developerMode && versionTapCount >= 4 {
                                 Text("再点 \(7 - versionTapCount) 次开启开发者模式")
                                     .font(.caption2)
@@ -227,9 +231,29 @@ struct ServerUpdateControl: View {
             }
 
             LabeledContent("当前版本") {
-                Text(update?.current ?? "—")
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.fg3)
+                HStack(spacing: 6) {
+                    Text(update?.current ?? "—")
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.fg3)
+                    if let cur = update?.current, !cur.isEmpty {
+                        let compat = VersionCompat.evaluateServerCompatibility(cur)
+                        Text(compat.label)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(compatColor(compat.status))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(compatBg(compat.status), in: Capsule())
+                    }
+                }
+            }
+
+            if let cur = update?.current, !cur.isEmpty {
+                let compat = VersionCompat.evaluateServerCompatibility(cur)
+                if compat.status == .partial || compat.status == .outdated {
+                    Text(compat.detail)
+                        .font(.caption)
+                        .foregroundStyle(compatColor(compat.status))
+                }
             }
 
             if checking {
@@ -308,6 +332,24 @@ struct ServerUpdateControl: View {
                 upgradePassword = ""
                 triggerUpgrade(password: pw)
             }
+        }
+    }
+
+    private func compatColor(_ status: ServerCompatStatus) -> Color {
+        switch status {
+        case .compatible, .dev: return Theme.statusOnline
+        case .partial: return Theme.warn
+        case .outdated: return Theme.danger
+        case .unknown: return Theme.fg3
+        }
+    }
+
+    private func compatBg(_ status: ServerCompatStatus) -> Color {
+        switch status {
+        case .compatible, .dev: return Theme.statusOnline.opacity(0.14)
+        case .partial: return Theme.warnSoft
+        case .outdated: return Theme.dangerSoft
+        case .unknown: return Theme.s2
         }
     }
 

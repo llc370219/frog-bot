@@ -1,54 +1,79 @@
 import AppKit
 import SwiftUI
 
-// MARK: - 日程枚举与模型（与 iOS ScheduleTabView 保持完全一致的数据语义）
+// MARK: - Notion 风格个人日程表（与 Bot 定时任务解耦，完全对齐 Windows NotionCalendarPanel.tsx）
 
-enum MacScheduleKind: String, CaseIterable, Hashable {
-    case bot = "Bot 自动化"
-    case personal = "个人日程"
+enum MacCalendarViewSpan: String, CaseIterable, Hashable {
+    case day = "日"
+    case threeDay = "3天"
+    case week = "周"
 }
 
-enum MacScheduleSourceFilter: String, CaseIterable, Hashable {
-    case all = "全部"
-    case bot = "Bot"
-    case personal = "个人"
-}
+enum MacCalendarColor: String, CaseIterable, Hashable, Identifiable {
+    case blue, green, amber, purple, rose, gray
+    var id: String { rawValue }
 
-struct MacScheduleOccurrence: Identifiable, Hashable {
-    let id: String
-    let sourceID: String
-    let kind: MacScheduleKind
-    let dateKey: String
-    let title: String
-    let startHour: Int
-    let startMinute: Int
-    let durationMinutes: Int
-    let repeatLabel: String
-    let enabled: Bool
-    let botID: String?
-    let botName: String?
-    let botAvatarSlot: Int?
-    let noteOrPrompt: String
-
-    let rawBotSchedule: AggregatedSchedule?
-    let rawPersonalEvent: PersonalCalendarEvent?
-
-    var startMinutesOfDay: Int { startHour * 60 + startMinute }
-    var endMinutesOfDay: Int { min(24 * 60, startMinutesOfDay + durationMinutes) }
-
-    var timeRangeText: String {
-        let s = String(format: "%02d:%02d", startHour, startMinute)
-        let eH = (endMinutesOfDay / 60) % 24
-        let eM = endMinutesOfDay % 60
-        let e = String(format: "%02d:%02d", eH, eM)
-        return "\(s)–\(e)"
+    var label: String {
+        switch self {
+        case .blue: return "天空蓝"
+        case .green: return "薄荷绿"
+        case .amber: return "暖琥珀"
+        case .purple: return "柔和紫"
+        case .rose: return "浅玫瑰"
+        case .gray: return "中性灰"
+        }
     }
 
-    var durationText: String {
-        if durationMinutes < 60 { return "\(durationMinutes)m" }
-        let h = durationMinutes / 60
-        let m = durationMinutes % 60
-        return m == 0 ? "\(h)h" : "\(h)h\(m)m"
+    var dotColor: Color {
+        switch self {
+        case .blue: return Color(red: 0.357, green: 0.706, blue: 0.925)
+        case .green: return Color(red: 0.373, green: 0.788, blue: 0.475)
+        case .amber: return Color(red: 0.878, green: 0.635, blue: 0.231)
+        case .purple: return Color(red: 0.596, green: 0.463, blue: 0.878)
+        case .rose: return Color(red: 0.871, green: 0.420, blue: 0.498)
+        case .gray: return Color(red: 0.553, green: 0.553, blue: 0.580)
+        }
+    }
+
+    struct ThemePalette {
+        let bg: Color
+        let bar: Color
+        let title: Color
+        let meta: Color
+    }
+
+    static func palette(for raw: String?, isDark: Bool) -> ThemePalette {
+        let c = MacCalendarColor(rawValue: (raw ?? "blue").lowercased()) ?? .blue
+        if !isDark {
+            switch c {
+            case .green:
+                return ThemePalette(bg: Color(nsColor: NSColor(hex: 0xddf7e1)), bar: Color(nsColor: NSColor(hex: 0x6fd184)), title: Color(nsColor: NSColor(hex: 0x265c34)), meta: Color(nsColor: NSColor(hex: 0x558761)))
+            case .amber:
+                return ThemePalette(bg: Color(nsColor: NSColor(hex: 0xfdefd2)), bar: Color(nsColor: NSColor(hex: 0xe2a542)), title: Color(nsColor: NSColor(hex: 0x6b4710)), meta: Color(nsColor: NSColor(hex: 0x97743f)))
+            case .purple:
+                return ThemePalette(bg: Color(nsColor: NSColor(hex: 0xeee5fc)), bar: Color(nsColor: NSColor(hex: 0x9a7ae6)), title: Color(nsColor: NSColor(hex: 0x482d7d)), meta: Color(nsColor: NSColor(hex: 0x7a63a8)))
+            case .rose:
+                return ThemePalette(bg: Color(nsColor: NSColor(hex: 0xfce3e7)), bar: Color(nsColor: NSColor(hex: 0xe07285)), title: Color(nsColor: NSColor(hex: 0x732635)), meta: Color(nsColor: NSColor(hex: 0xa15b69)))
+            case .gray:
+                return ThemePalette(bg: Color(nsColor: NSColor(hex: 0xebebe6)), bar: Color(nsColor: NSColor(hex: 0x9a9992)), title: Color(nsColor: NSColor(hex: 0x37352f)), meta: Color(nsColor: NSColor(hex: 0x787774)))
+            case .blue:
+                return ThemePalette(bg: Color(nsColor: NSColor(hex: 0xdff2fc)), bar: Color(nsColor: NSColor(hex: 0x6cbcf0)), title: Color(nsColor: NSColor(hex: 0x235170)), meta: Color(nsColor: NSColor(hex: 0x5c849f)))
+            }
+        }
+        switch c {
+        case .green:
+            return ThemePalette(bg: Color(red: 79/255, green: 173/255, blue: 118/255).opacity(0.22), bar: Color(nsColor: NSColor(hex: 0x56b87f)), title: Color(nsColor: NSColor(hex: 0xb7e8c9)), meta: Color(nsColor: NSColor(hex: 0x7fae91)))
+        case .amber:
+            return ThemePalette(bg: Color(red: 214/255, green: 155/255, blue: 56/255).opacity(0.22), bar: Color(nsColor: NSColor(hex: 0xd9a043)), title: Color(nsColor: NSColor(hex: 0xf0d5a4)), meta: Color(nsColor: NSColor(hex: 0xb39a6e)))
+        case .purple:
+            return ThemePalette(bg: Color(red: 150/255, green: 118/255, blue: 220/255).opacity(0.23), bar: Color(nsColor: NSColor(hex: 0x9b7de0)), title: Color(nsColor: NSColor(hex: 0xd7c8f5)), meta: Color(nsColor: NSColor(hex: 0x9d8ec0)))
+        case .rose:
+            return ThemePalette(bg: Color(red: 220/255, green: 108/255, blue: 128/255).opacity(0.22), bar: Color(nsColor: NSColor(hex: 0xdf7286)), title: Color(nsColor: NSColor(hex: 0xf2c2cb)), meta: Color(nsColor: NSColor(hex: 0xb8828d)))
+        case .gray:
+            return ThemePalette(bg: Color(red: 158/255, green: 158/255, blue: 166/255).opacity(0.20), bar: Color(nsColor: NSColor(hex: 0x8a8a93)), title: Color(nsColor: NSColor(hex: 0xd4d4d8)), meta: Color(nsColor: NSColor(hex: 0x94949c)))
+        case .blue:
+            return ThemePalette(bg: Color(red: 84/255, green: 158/255, blue: 206/255).opacity(0.22), bar: Color(nsColor: NSColor(hex: 0x5ca7d6)), title: Color(nsColor: NSColor(hex: 0xb9def5)), meta: Color(nsColor: NSColor(hex: 0x7fa6c0)))
+        }
     }
 }
 
@@ -68,338 +93,431 @@ enum MacCalendarHelper {
         return f
     }()
 
+    static let monthZh = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
+    static let weekdayFullZh = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"]
+    static let weekdayShortZh = ["日", "一", "二", "三", "四", "五", "六"]
+
     static func dayKey(_ date: Date) -> String { dayKeyFormatter.string(from: date) }
     static func date(from key: String) -> Date? { dayKeyFormatter.date(from: key) }
     static func startOfDay(_ date: Date) -> Date { calendar.startOfDay(for: date) }
+    static func todayIso() -> String { dayKey(Date()) }
 
-    static func addDays(_ date: Date, _ days: Int) -> Date {
-        calendar.date(byAdding: .day, value: days, to: startOfDay(date)) ?? date
+    static func addDays(_ iso: String, _ days: Int) -> String {
+        guard let d = date(from: iso) else { return iso }
+        let next = calendar.date(byAdding: .day, value: days, to: startOfDay(d)) ?? d
+        return dayKey(next)
     }
 
-    static func weekStart(containing date: Date) -> Date {
-        let d = startOfDay(date)
-        let weekday = calendar.component(.weekday, from: d)
-        let offsetToMon = (weekday + 5) % 7
-        return addDays(d, -offsetToMon)
-    }
-
-    static func monthTitle(_ date: Date) -> String {
-        let months = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
-        let m = calendar.component(.month, from: date)
-        guard (1...12).contains(m) else { return "" }
-        return months[m - 1]
-    }
-
-    static func shortWeekday(_ date: Date) -> String {
-        let names = ["日", "一", "二", "三", "四", "五", "六"]
-        let w = calendar.component(.weekday, from: date)
-        return names[(w - 1) % 7]
-    }
-
-    static func fullWeekday(_ date: Date) -> String {
-        "周" + shortWeekday(date)
-    }
-
-    static func daySectionLabel(_ date: Date) -> String {
-        let today = startOfDay(Date())
-        let target = startOfDay(date)
-        let diff = calendar.dateComponents([.day], from: today, to: target).day ?? 0
-        let m = calendar.component(.month, from: target)
-        let d = calendar.component(.day, from: target)
-        if diff == 0 { return "今天 · \(m)月\(d)日" }
-        if diff == 1 { return "明天 · \(m)月\(d)日" }
-        if diff == -1 { return "昨天 · \(m)月\(d)日" }
-        return "\(fullWeekday(target)) · \(m)月\(d)日"
-    }
-
-    /// 0=Sun..6=Sat（与 Go 后端一致）
-    static func goWeekday(_ date: Date) -> Int {
-        calendar.component(.weekday, from: date) - 1
-    }
-
-    static func matchesBotSchedule(_ s: AggregatedSchedule, on date: Date) -> Bool {
-        let targetKey = dayKey(date)
-        switch s.kind {
-        case "daily":
-            return true
-        case "weekly":
-            return (s.weekdays ?? []).contains(goWeekday(date))
-        case "once":
-            if let at = s.at_local, at.count >= 10 { return String(at.prefix(10)) == targetKey }
-            if let next = s.next_run_local, next.count >= 10 { return String(next.prefix(10)) == targetKey }
-            return false
-        default:
-            return false
+    static func weekDatesMonToSun(_ anchorIso: String) -> [String] {
+        guard let d = date(from: anchorIso) else { return [anchorIso] }
+        let wd = calendar.component(.weekday, from: d) // 1 Sun .. 7 Sat
+        let diffToMon = (wd == 1) ? -6 : (2 - wd)
+        let mon = calendar.date(byAdding: .day, value: diffToMon, to: startOfDay(d)) ?? d
+        return (0..<7).map { i in
+            dayKey(calendar.date(byAdding: .day, value: i, to: mon) ?? mon)
         }
     }
 
-    static func matchesPersonalEvent(_ ev: PersonalCalendarEvent, on date: Date) -> Bool {
-        let targetKey = dayKey(date)
-        if ev.date == targetKey { return true }
-        guard let origin = Self.date(from: ev.date), startOfDay(date) >= startOfDay(origin) else { return false }
+    static func goWeekday(_ iso: String) -> Int {
+        guard let d = date(from: iso) else { return 1 }
+        return calendar.component(.weekday, from: d) - 1 // 0 Sun .. 6 Sat
+    }
+
+    static func isoWeekNumber(_ iso: String) -> Int {
+        guard let d = date(from: iso) else { return 1 }
+        var isoCal = Calendar(identifier: .iso8601)
+        isoCal.timeZone = TimeZone.current
+        return isoCal.component(.weekOfYear, from: d)
+    }
+
+    static func localGmtLabel() -> String {
+        let secs = TimeZone.current.secondsFromGMT()
+        let sign = secs >= 0 ? "+" : "-"
+        let absMin = abs(secs) / 60
+        let h = absMin / 60
+        let m = absMin % 60
+        return m > 0 ? String(format: "GMT%@%d:%02d", sign, h, m) : "GMT\(sign)\(h)"
+    }
+
+    static func formatMinToHHMM(_ totalMin: Int) -> String {
+        let clamped = max(0, min(24 * 60, totalMin))
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
+
+    static func snapMinutes(_ min: Double, step: Int = 15) -> Int {
+        Int((min / Double(step)).rounded()) * step
+    }
+
+    static func matchEvent(_ ev: PersonalCalendarEvent, on iso: String) -> Bool {
+        if ev.date == iso { return true }
+        guard ev.date <= iso else { return false }
+        let wd = goWeekday(iso)
         switch ev.repeat_rule {
         case "daily": return true
-        case "weekdays": return (1...5).contains(goWeekday(date))
-        case "weekly": return goWeekday(date) == goWeekday(origin)
+        case "weekdays": return (1...5).contains(wd)
+        case "weekly": return goWeekday(ev.date) == wd
         default: return false
         }
     }
 
-    static func repeatLabel(for s: AggregatedSchedule) -> String {
-        switch s.kind {
-        case "daily": return "每天"
-        case "weekly":
-            let days = Set(s.weekdays ?? [])
-            if days == Set([1, 2, 3, 4, 5]) { return "工作日" }
-            let names = ["日", "一", "二", "三", "四", "五", "六"]
-            let text = (s.weekdays ?? []).sorted().compactMap { (0..<7).contains($0) ? "周" + names[$0] : nil }.joined(separator: "、")
-            return text.isEmpty ? "每周" : "每" + text
-        default: return "不重复"
-        }
+    struct EventInstance: Identifiable {
+        let id: String
+        let date: String
+        let startMin: Int
+        let endMin: Int
+        let event: PersonalCalendarEvent
+        var col: Int
+        var cols: Int
     }
 
-    static func repeatLabel(for rule: String) -> String {
-        switch rule {
-        case "daily": return "每天"
-        case "weekdays": return "工作日"
-        case "weekly": return "每周"
-        default: return "不重复"
+    /// 贪心重叠分栏布局（Notion Calendar 同款并发日程排布算法）
+    static func layoutDayEvents(_ events: [PersonalCalendarEvent], on iso: String) -> [EventInstance] {
+        var raw: [EventInstance] = events
+            .filter { matchEvent($0, on: iso) }
+            .map { ev in
+                let startMin = ev.start_hour * 60 + ev.start_minute
+                let dur = max(15, ev.duration_minutes)
+                let endMin = min(24 * 60, startMin + dur)
+                return EventInstance(id: "\(ev.id)@\(iso)", date: iso, startMin: startMin, endMin: endMin, event: ev, col: 0, cols: 1)
+            }
+            .sorted { a, b in
+                if a.startMin != b.startMin { return a.startMin < b.startMin }
+                return a.endMin > b.endMin
+            }
+
+        var idx = 0
+        while idx < raw.count {
+            let startIdx = idx
+            var maxEnd = raw[idx].endMin
+            idx += 1
+            while idx < raw.count && raw[idx].startMin < maxEnd {
+                if raw[idx].endMin > maxEnd { maxEnd = raw[idx].endMin }
+                idx += 1
+            }
+            var colEnds: [Int] = []
+            for k in startIdx..<idx {
+                var placed = -1
+                for c in 0..<colEnds.count where colEnds[c] <= raw[k].startMin {
+                    placed = c
+                    colEnds[c] = raw[k].endMin
+                    break
+                }
+                if placed == -1 {
+                    placed = colEnds.count
+                    colEnds.append(raw[k].endMin)
+                }
+                raw[k].col = placed
+            }
+            let totalCols = max(1, colEnds.count)
+            for k in startIdx..<idx { raw[k].cols = totalCols }
+        }
+        return raw
+    }
+}
+
+struct MacCalendarEventDraft: Identifiable {
+    let id = UUID()
+    var date: String
+    var startHour: Int
+    var startMinute: Int
+    var durationMinutes: Int
+}
+
+private enum CalendarModalEditing: Identifiable {
+    case create(MacCalendarEventDraft)
+    case edit(PersonalCalendarEvent)
+
+    var id: String {
+        switch self {
+        case .create(let d): return "new-\(d.id.uuidString)"
+        case .edit(let ev): return "edit-\(ev.id)"
         }
     }
 }
 
-// MARK: - Bot 模式右侧栏上半区：日程信息面板
+// MARK: - 主入口（嵌入右侧栏 + 可展开完整周视图弹窗）
 
 @MainActor
 struct RightSchedulePanel: View {
     @Environment(AppModel.self) private var model
     let server: ServerEntry?
-    var showHeader: Bool = true
     var createTrigger: Int = 0
 
-    @State private var sourceFilter: MacScheduleSourceFilter = .all
-    @State private var selectedDate = Date()
-    @State private var editingOccurrence: MacScheduleOccurrence? = nil
-    @State private var creatingForDate: Date? = nil
-    @State private var actionError: String?
+    @State private var selectedDate = MacCalendarHelper.todayIso()
+    @State private var expanded = false
+    @State private var editing: CalendarModalEditing? = nil
 
     private var workspace: MacHostWorkspaceStore? {
         server.map { model.workspace(for: $0) }
     }
 
-    private var weekDays: [Date] {
-        let mon = MacCalendarHelper.weekStart(containing: selectedDate)
-        return (0..<7).map { MacCalendarHelper.addDays(mon, $0) }
-    }
-
-    private func occurrences(on date: Date, in ws: MacHostWorkspaceStore) -> [MacScheduleOccurrence] {
-        let key = MacCalendarHelper.dayKey(date)
-        var out: [MacScheduleOccurrence] = []
-
-        if sourceFilter == .all || sourceFilter == .bot {
-            for s in ws.botSchedules where MacCalendarHelper.matchesBotSchedule(s, on: date) {
-                var h = s.hour ?? 9
-                var m = s.minute ?? 0
-                if s.kind == "once", let at = s.at_local, at.count >= 16 {
-                    let parts = at.dropFirst(11).prefix(5).split(separator: ":")
-                    if parts.count == 2, let hh = Int(parts[0]), let mm = Int(parts[1]) {
-                        h = hh; m = mm
-                    }
-                }
-                out.append(MacScheduleOccurrence(
-                    id: "bot:\(s.bot_id):\(s.id)@\(key)",
-                    sourceID: s.id,
-                    kind: .bot,
-                    dateKey: key,
-                    title: s.title,
-                    startHour: h,
-                    startMinute: m,
-                    durationMinutes: 30,
-                    repeatLabel: MacCalendarHelper.repeatLabel(for: s),
-                    enabled: s.enabled,
-                    botID: s.bot_id,
-                    botName: s.bot_name,
-                    botAvatarSlot: s.bot_avatar_slot,
-                    noteOrPrompt: s.prompt ?? "",
-                    rawBotSchedule: s,
-                    rawPersonalEvent: nil
-                ))
-            }
-        }
-
-        if sourceFilter == .all || sourceFilter == .personal {
-            for ev in ws.personalEvents where MacCalendarHelper.matchesPersonalEvent(ev, on: date) {
-                out.append(MacScheduleOccurrence(
-                    id: "per:\(ev.id)@\(key)",
-                    sourceID: ev.id,
-                    kind: .personal,
-                    dateKey: key,
-                    title: ev.title,
-                    startHour: ev.start_hour,
-                    startMinute: ev.start_minute,
-                    durationMinutes: max(15, ev.duration_minutes),
-                    repeatLabel: MacCalendarHelper.repeatLabel(for: ev.repeat_rule),
-                    enabled: true,
-                    botID: nil,
-                    botName: nil,
-                    botAvatarSlot: nil,
-                    noteOrPrompt: ev.note ?? "",
-                    rawBotSchedule: nil,
-                    rawPersonalEvent: ev
-                ))
-            }
-        }
-
-        return out.sorted {
-            if $0.startMinutesOfDay != $1.startMinutesOfDay { return $0.startMinutesOfDay < $1.startMinutesOfDay }
-            return $0.title < $1.title
-        }
+    private var activeSessionBusy: Bool {
+        guard let ref = model.selection else { return false }
+        return model.session(ref)?.busy ?? false
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if showHeader {
-                topHeader
-                Rectangle().fill(Theme.line).frame(height: 0.5)
-            }
-
+        Group {
             if let server, let ws = workspace {
-                VStack(spacing: 0) {
-                    filterAndWeekControls
-                    weekStrip(workspace: ws)
-                    Rectangle().fill(Theme.line).frame(height: 0.5)
-
-                    if let err = actionError ?? ws.lastError {
-                        Text(err)
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.danger)
-                            .padding(.horizontal, 12)
-                            .padding(.top, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    agendaList(server: server, workspace: ws)
-                }
+                NotionCalendarGridView(
+                    isModal: false,
+                    server: server,
+                    workspace: ws,
+                    selectedDate: $selectedDate,
+                    onRefresh: { Task { await ws.refreshSchedules() } },
+                    onExpand: { expanded = true },
+                    onClose: nil,
+                    onOpenNew: { editing = .create($0) },
+                    onOpenEdit: { editing = .edit($0) }
+                )
                 .task(id: server.id) {
                     await ws.refreshSchedules()
                 }
-                .onChange(of: createTrigger) { _, newVal in
-                    if newVal > 0 {
-                        creatingForDate = selectedDate
+                .onChange(of: activeSessionBusy) { wasBusy, isBusy in
+                    // AI 完成回复后可能调用了个人日程工具，自动刷新
+                    if wasBusy && !isBusy {
+                        Task { await ws.refreshSchedules() }
                     }
                 }
-                .sheet(item: $editingOccurrence) { occ in
-                    MacScheduleEditorSheet(workspace: ws, existing: occ)
+                .onChange(of: createTrigger) { _, newVal in
+                    if newVal > 0 {
+                        let nowH = Calendar.current.component(.hour, from: Date())
+                        editing = .create(MacCalendarEventDraft(
+                            date: selectedDate,
+                            startHour: min(22, nowH + 1),
+                            startMinute: 0,
+                            durationMinutes: 60
+                        ))
+                    }
                 }
-                .sheet(isPresented: Binding(
-                    get: { creatingForDate != nil },
-                    set: { if !$0 { creatingForDate = nil } }
-                )) {
-                    MacScheduleEditorSheet(workspace: ws, existing: nil, defaultDate: creatingForDate ?? selectedDate)
+                .sheet(isPresented: $expanded) {
+                    NotionCalendarGridView(
+                        isModal: true,
+                        server: server,
+                        workspace: ws,
+                        selectedDate: $selectedDate,
+                        onRefresh: { Task { await ws.refreshSchedules() } },
+                        onExpand: nil,
+                        onClose: { expanded = false },
+                        onOpenNew: { editing = .create($0) },
+                        onOpenEdit: { editing = .edit($0) }
+                    )
+                    .frame(minWidth: 940, idealWidth: 1080, minHeight: 620, idealHeight: 720)
+                }
+                .sheet(item: $editing) { target in
+                    NotionEventEditorSheet(workspace: ws, editing: target)
                 }
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "calendar")
                         .font(.system(size: 22, weight: .light))
                         .foregroundStyle(Theme.fg4)
-                    Text("连接主机后显示日程安排")
+                    Text("连接主机后显示个人日程表")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.fg4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.inspectorCanvas)
             }
         }
-        .background(Theme.inspectorCanvas)
+    }
+}
+
+// MARK: - 24 小时可拖拽时间轴网格（支持新建拖拽 / 跨天移动 / 底部拉长时长）
+
+@MainActor
+private struct NotionCalendarGridView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let isModal: Bool
+    let server: ServerEntry
+    let workspace: MacHostWorkspaceStore
+    @Binding var selectedDate: String
+    let onRefresh: () -> Void
+    let onExpand: (() -> Void)?
+    let onClose: (() -> Void)?
+    let onOpenNew: (MacCalendarEventDraft) -> Void
+    let onOpenEdit: (PersonalCalendarEvent) -> Void
+
+    @State private var span: MacCalendarViewSpan
+    @State private var didInitialScroll = false
+
+    // 交互拖拽预览状态
+    @State private var createDrag: (date: String, anchorMin: Int, currentMin: Int)? = nil
+    @State private var moveDrag: (event: PersonalCalendarEvent, originDate: String, originStartMin: Int, durationMin: Int, grabOffsetMin: Double, targetDate: String, targetStartMin: Int)? = nil
+    @State private var resizeDrag: (event: PersonalCalendarEvent, startMin: Int, originDur: Int, targetDur: Int)? = nil
+
+    init(
+        isModal: Bool,
+        server: ServerEntry,
+        workspace: MacHostWorkspaceStore,
+        selectedDate: Binding<String>,
+        onRefresh: @escaping () -> Void,
+        onExpand: (() -> Void)?,
+        onClose: (() -> Void)?,
+        onOpenNew: @escaping (MacCalendarEventDraft) -> Void,
+        onOpenEdit: @escaping (PersonalCalendarEvent) -> Void
+    ) {
+        self.isModal = isModal
+        self.server = server
+        self.workspace = workspace
+        self._selectedDate = selectedDate
+        self.onRefresh = onRefresh
+        self.onExpand = onExpand
+        self.onClose = onClose
+        self.onOpenNew = onOpenNew
+        self.onOpenEdit = onOpenEdit
+        self._span = State(initialValue: isModal ? .week : .day)
     }
 
-    // MARK: 顶栏（对齐 46pt 高度）
+    private var isDark: Bool { colorScheme == .dark }
+    private var hourH: CGFloat { isModal ? 54 : 46 }
+    private var gutterW: CGFloat { isModal ? 58 : 48 }
+    private var totalH: CGFloat { 24 * hourH }
+    private var today: String { MacCalendarHelper.todayIso() }
+    private var gmtLabel: String { MacCalendarHelper.localGmtLabel() }
 
-    private var topHeader: some View {
-        ZStack {
-            WindowDragArea()
+    private var visibleDates: [String] {
+        switch span {
+        case .week: return MacCalendarHelper.weekDatesMonToSun(selectedDate)
+        case .threeDay: return [selectedDate, MacCalendarHelper.addDays(selectedDate, 1), MacCalendarHelper.addDays(selectedDate, 2)]
+        case .day: return [selectedDate]
+        }
+    }
 
-            HStack(spacing: 6) {
-                Image(systemName: "calendar")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Theme.fg2)
+    private var weekStripDates: [String] {
+        MacCalendarHelper.weekDatesMonToSun(selectedDate)
+    }
 
-                Text("日程")
-                    .font(.system(size: 13, weight: .semibold))
+    private var monthHeaderLabel: String {
+        let anchor = visibleDates[visibleDates.count / 2]
+        let parts = anchor.split(separator: "-").compactMap { Int($0) }
+        let y = parts.count > 0 ? parts[0] : 2026
+        let m = parts.count > 1 ? parts[1] : 1
+        if isModal, (1...12).contains(m) {
+            return "\(MacCalendarHelper.monthZh[m - 1]) \(y)"
+        }
+        return "\(m)月 \(y)"
+    }
+
+    private var previewEvents: [PersonalCalendarEvent] {
+        if let mv = moveDrag {
+            return workspace.personalEvents.map { ev in
+                guard ev.id == mv.event.id else { return ev }
+                var copy = ev
+                copy.date = mv.targetDate
+                copy.start_hour = mv.targetStartMin / 60
+                copy.start_minute = mv.targetStartMin % 60
+                return copy
+            }
+        }
+        if let rz = resizeDrag {
+            return workspace.personalEvents.map { ev in
+                guard ev.id == rz.event.id else { return ev }
+                var copy = ev
+                copy.duration_minutes = rz.targetDur
+                return copy
+            }
+        }
+        return workspace.personalEvents
+    }
+
+    private func stepRange(_ dir: Int) {
+        let delta = span == .week ? 7 * dir : (span == .threeDay ? 3 * dir : dir)
+        withAnimation(.snappy(duration: 0.16)) {
+            selectedDate = MacCalendarHelper.addDays(selectedDate, delta)
+        }
+    }
+
+    private func patchEvent(_ ev: PersonalCalendarEvent, date: String? = nil, startHour: Int? = nil, startMinute: Int? = nil, durationMinutes: Int? = nil) {
+        var next = ev
+        if let date { next.date = date }
+        if let startHour { next.start_hour = startHour }
+        if let startMinute { next.start_minute = startMinute }
+        if let durationMinutes { next.duration_minutes = durationMinutes }
+        Task {
+            do {
+                try await workspace.updatePersonalEvent(next)
+            } catch {
+                await workspace.refreshSchedules()
+            }
+        }
+    }
+
+    var body: some View {
+        let bg = isModal ? Theme.canvas : Theme.inspectorCanvas
+        VStack(spacing: 0) {
+            calendarTopBar
+
+            if !isModal && span == .day {
+                compactWeekStrip
+                Rectangle().fill(Theme.line).frame(height: 0.5)
+            }
+
+            columnHeadersRow
+            Rectangle().fill(Theme.line).frame(height: 0.5)
+
+            if isModal {
+                allDayRow
+                Rectangle().fill(Theme.line).frame(height: 0.5)
+            }
+
+            timeGridScrollView
+        }
+        .background(bg)
+    }
+
+    // MARK: 顶部日期与视图工具栏
+
+    private var calendarTopBar: some View {
+        let spanOptions: [MacCalendarViewSpan] = isModal ? [.day, .threeDay, .week] : [.day, .threeDay]
+        return HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(monthHeaderLabel)
+                    .font(.system(size: isModal ? 17 : 13, weight: .semibold))
                     .foregroundStyle(Theme.fg)
+                    .lineLimit(1)
 
-                Text("· \(MacCalendarHelper.monthTitle(selectedDate))")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.fg3)
+                if isModal {
+                    let anchor = visibleDates[visibleDates.count / 2]
+                    Text("第 \(MacCalendarHelper.isoWeekNumber(anchor)) 周")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.fg4)
+                }
 
-                Spacer(minLength: 4)
-
-                if let ws = workspace {
-                    Button {
-                        Task { await ws.refreshSchedules() }
-                    } label: {
-                        if ws.loadingSchedules {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                    }
-                    .buttonStyle(IconButtonStyle(size: 24))
-                    .help("刷新日程")
-
-                    Button {
-                        creatingForDate = selectedDate
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .buttonStyle(IconButtonStyle(size: 24))
-                    .disabled(server?.isOnline != true)
-                    .help("新建日程或 Bot 自动化")
+                if workspace.loadingSchedules {
+                    ProgressView().controlSize(.mini)
                 }
             }
-            .padding(.horizontal, 12)
-        }
-        .frame(height: Theme.topBarHeight)
-    }
 
-    // MARK: 来源筛选 + 周切换（苹果美学液态分段胶囊）
+            Spacer(minLength: 4)
 
-    private var filterAndWeekControls: some View {
-        let isTodaySelected = MacCalendarHelper.dayKey(selectedDate) == MacCalendarHelper.dayKey(Date())
-        return HStack(spacing: 6) {
             AppleSegmentedControl(
-                options: MacScheduleSourceFilter.allCases,
-                selection: $sourceFilter,
+                options: spanOptions,
+                selection: $span,
                 compact: true,
                 title: { $0.rawValue }
             )
 
-            Spacer(minLength: 4)
-
+            // < 今天 > 导航胶囊
             HStack(spacing: 0) {
-                Button {
-                    withAnimation(.snappy(duration: 0.18)) {
-                        selectedDate = MacCalendarHelper.addDays(selectedDate, -7)
-                    }
-                } label: {
+                Button { stepRange(-1) } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(Theme.fg3)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 20, height: 22)
                 }
                 .buttonStyle(.plain)
-                .help("上一周")
+                .help("上一个区间")
 
                 Rectangle().fill(Theme.line).frame(width: 0.5, height: 11)
 
                 Button {
-                    withAnimation(.snappy(duration: 0.18)) { selectedDate = Date() }
+                    withAnimation(.snappy(duration: 0.16)) { selectedDate = today }
                 } label: {
                     Text("今天")
-                        .font(.system(size: 10.5, weight: isTodaySelected ? .semibold : .medium))
-                        .foregroundStyle(isTodaySelected ? Theme.fg : Theme.fg3)
-                        .padding(.horizontal, 7)
+                        .font(.system(size: 10.5, weight: selectedDate == today ? .semibold : .medium))
+                        .foregroundStyle(selectedDate == today ? Theme.fg : Theme.fg3)
+                        .padding(.horizontal, 6)
                         .frame(height: 22)
                 }
                 .buttonStyle(.plain)
@@ -407,247 +525,505 @@ struct RightSchedulePanel: View {
 
                 Rectangle().fill(Theme.line).frame(width: 0.5, height: 11)
 
-                Button {
-                    withAnimation(.snappy(duration: 0.18)) {
-                        selectedDate = MacCalendarHelper.addDays(selectedDate, 7)
-                    }
-                } label: {
+                Button { stepRange(1) } label: {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(Theme.fg3)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 20, height: 22)
                 }
                 .buttonStyle(.plain)
-                .help("下一周")
+                .help("下一个区间")
             }
             .background(Theme.segmentTrack, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
+
+            if isModal {
+                Button(action: onRefresh) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(IconButtonStyle(size: 24))
+                .help("刷新日程")
+            }
+
+            Button {
+                let nowH = Calendar.current.component(.hour, from: Date())
+                onOpenNew(MacCalendarEventDraft(
+                    date: selectedDate,
+                    startHour: min(22, nowH + 1),
+                    startMinute: 0,
+                    durationMinutes: 60
+                ))
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(IconButtonStyle(size: 24))
+            .disabled(!server.isOnline)
+            .help("新建个人日程")
+
+            if !isModal, let onExpand {
+                Button(action: onExpand) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .buttonStyle(IconButtonStyle(size: 24))
+                .help("展开完整周视图")
+            }
+
+            if isModal, let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(IconButtonStyle(size: 26))
+                .keyboardShortcut(.escape, modifiers: [])
+                .help("关闭")
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.horizontal, isModal ? 16 : 10)
+        .padding(.top, isModal ? 12 : 7)
+        .padding(.bottom, isModal ? 10 : 6)
     }
 
-    // MARK: 7 日周条
+    // MARK: 紧凑 7 日选择条（仅右侧单日模式显示）
 
-    private func weekStrip(workspace: MacHostWorkspaceStore) -> some View {
-        let todayKey = MacCalendarHelper.dayKey(Date())
-        let selectedKey = MacCalendarHelper.dayKey(selectedDate)
-
-        return HStack(spacing: 2) {
-            ForEach(weekDays, id: \.self) { day in
-                let dKey = MacCalendarHelper.dayKey(day)
-                let isSelected = dKey == selectedKey
-                let isToday = dKey == todayKey
-                let dayNum = MacCalendarHelper.calendar.component(.day, from: day)
-                let hasEvents = !occurrences(on: day, in: workspace).isEmpty
+    private var compactWeekStrip: some View {
+        HStack(spacing: 2) {
+            ForEach(weekStripDates, id: \.self) { iso in
+                let dNum = Int(iso.suffix(2)) ?? 1
+                let isT = iso == today
+                let isS = iso == selectedDate
+                let wd = MacCalendarHelper.goWeekday(iso)
+                let hasEv = workspace.personalEvents.contains { MacCalendarHelper.matchEvent($0, on: iso) }
 
                 Button {
-                    withAnimation(.snappy(duration: 0.16)) { selectedDate = day }
+                    withAnimation(.snappy(duration: 0.15)) { selectedDate = iso }
                 } label: {
-                    VStack(spacing: 4) {
-                        Text(MacCalendarHelper.shortWeekday(day))
-                            .font(.system(size: 10.5, weight: isToday || isSelected ? .semibold : .regular))
-                            .foregroundStyle(isToday || isSelected ? Theme.fg : Theme.fg4)
+                    VStack(spacing: 2.5) {
+                        Text(MacCalendarHelper.weekdayShortZh[wd])
+                            .font(.system(size: 10.5, weight: isT ? .semibold : .regular))
+                            .foregroundStyle(isT ? Theme.notionRed : Theme.fg4)
 
-                        Text("\(dayNum)")
-                            .font(.system(size: 12.5, weight: isToday || isSelected ? .semibold : .medium).monospacedDigit())
-                            .foregroundStyle(isToday ? .white : isSelected ? Theme.onAccent : Theme.fg2)
+                        Text("\(dNum)")
+                            .font(.system(size: 12, weight: isT || isS ? .semibold : .medium).monospacedDigit())
+                            .foregroundStyle(isT ? .white : Theme.fg)
                             .frame(width: 24, height: 24)
                             .background {
-                                if isToday {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.notionRed)
-                                } else if isSelected {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.accent)
+                                if isT {
+                                    RoundedRectangle(cornerRadius: 6.5, style: .continuous).fill(Theme.notionRed)
+                                } else if isS {
+                                    RoundedRectangle(cornerRadius: 6.5, style: .continuous).fill(Theme.segmentActive)
                                 }
                             }
 
                         Circle()
-                            .fill(hasEvents ? Theme.fg3 : Color.clear)
-                            .frame(width: 3.5, height: 3.5)
+                            .fill(hasEv ? Color(nsColor: NSColor(hex: 0x5ca7d6)) : Color.clear)
+                            .frame(width: 4, height: 4)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 2)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 8)
-        .padding(.bottom, 7)
+        .padding(.bottom, 5)
     }
 
-    // MARK: 议程列表
+    // MARK: 列头行（GMT+8 + 日期名）
 
-    private func agendaList(server: ServerEntry, workspace: MacHostWorkspaceStore) -> some View {
-        let selStart = MacCalendarHelper.startOfDay(selectedDate)
-        let daysToShow = (0..<7).map { MacCalendarHelper.addDays(selStart, $0) }
-        let todayKey = MacCalendarHelper.dayKey(Date())
+    private var columnHeadersRow: some View {
+        HStack(spacing: 0) {
+            Text(gmtLabel)
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(Theme.fg4)
+                .frame(width: gutterW, alignment: .trailing)
+                .padding(.trailing, 6)
 
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(daysToShow, id: \.self) { day in
-                    let dayEvents = occurrences(on: day, in: workspace)
-                    let isSelectedDay = MacCalendarHelper.dayKey(day) == MacCalendarHelper.dayKey(selectedDate)
-                    let isToday = MacCalendarHelper.dayKey(day) == todayKey
-
-                    if !dayEvents.isEmpty || isSelectedDay {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text(MacCalendarHelper.daySectionLabel(day))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(isToday ? Theme.fg : Theme.fg3)
-                                Spacer()
-                                if isSelectedDay {
-                                    Button {
-                                        creatingForDate = day
-                                    } label: {
-                                        Image(systemName: "plus")
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(Theme.fg4)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("为这一天新建日程")
-                                }
-                            }
-                            .padding(.horizontal, 12)
-
-                            if dayEvents.isEmpty {
-                                Text("暂无日程安排")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(Theme.fg4)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4)
-                            } else {
-                                VStack(spacing: 4) {
-                                    ForEach(dayEvents) { occ in
-                                        agendaRow(occ, server: server, workspace: workspace)
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 10)
-        }
-    }
-
-    private func agendaRow(_ occ: MacScheduleOccurrence, server: ServerEntry, workspace: MacHostWorkspaceStore) -> some View {
-        ScheduleAgendaItemRow(
-            occ: occ,
-            server: server,
-            onTap: { editingOccurrence = occ },
-            onToggleBot: { val in
-                guard let botID = occ.botID else { return }
-                Task {
-                    do { try await workspace.toggleBotSchedule(botID: botID, scheduleID: occ.sourceID, enabled: val) }
-                    catch { actionError = error.localizedDescription }
-                }
-            }
-        )
-    }
-}
-
-@MainActor
-private struct ScheduleAgendaItemRow: View {
-    let occ: MacScheduleOccurrence
-    let server: ServerEntry
-    let onTap: () -> Void
-    let onToggleBot: (Bool) -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(alignment: .center, spacing: 8) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(occ.kind == .personal ? Theme.personalBlue : Theme.accent)
-                    .opacity(occ.enabled ? 1 : 0.3)
-                    .frame(width: 3, height: 32)
-
-                VStack(alignment: .leading, spacing: 2.5) {
+            HStack(spacing: 0) {
+                ForEach(visibleDates, id: \.self) { iso in
+                    let wd = MacCalendarHelper.goWeekday(iso)
+                    let dNum = Int(iso.suffix(2)) ?? 1
+                    let isT = iso == today
                     HStack(spacing: 5) {
-                        Text(occ.title)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(occ.enabled ? Theme.fg : Theme.fg3)
-                            .lineLimit(1)
+                        Text(isModal || visibleDates.count == 1 ? MacCalendarHelper.weekdayFullZh[wd] : "周\(MacCalendarHelper.weekdayShortZh[wd])")
+                            .font(.system(size: isModal ? 12.5 : 11.5, weight: isT ? .semibold : .regular))
+                            .foregroundStyle(isT ? Theme.notionRed : Theme.fg3)
 
-                        if occ.kind == .bot, let botName = occ.botName {
-                            HStack(spacing: 3) {
-                                BotAvatar(
-                                    client: server.client,
-                                    profile: BotProfile(id: occ.botID ?? "", name: botName, instructions: nil, avatarSlot: occ.botAvatarSlot),
-                                    size: 13
-                                )
-                                Text(botName)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(Theme.fg3)
-                                    .lineLimit(1)
-                            }
+                        Text("\(dNum)")
+                            .font(.system(size: isModal ? 12.5 : 11.5, weight: isT ? .semibold : .medium).monospacedDigit())
+                            .foregroundStyle(isT ? .white : Theme.fg)
                             .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(Theme.s2, in: Capsule())
-                        }
+                            .frame(minWidth: 21, minHeight: 21)
+                            .background {
+                                if isT {
+                                    RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Theme.notionRed)
+                                }
+                            }
                     }
-
-                    HStack(spacing: 5) {
-                        Text("\(occ.timeRangeText) · \(occ.durationText)")
-                            .font(.system(size: 11).monospacedDigit())
-                            .foregroundStyle(Theme.fg3)
-
-                        if occ.repeatLabel != "不重复" {
-                            Text("· \(occ.repeatLabel)")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(Theme.fg4)
-                        }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, isModal ? 6 : 4)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Theme.line).frame(width: 0.5)
                     }
-                }
-
-                Spacer(minLength: 4)
-
-                if occ.kind == .bot {
-                    MonochromeSwitch(
-                        isOn: Binding(get: { occ.enabled }, set: onToggleBot)
-                    )
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hovering ? Theme.hover : Theme.s2.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Theme.line, lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+    }
+
+    // MARK: 全天行（仅展开大周视图）
+
+    private var allDayRow: some View {
+        HStack(spacing: 0) {
+            Text("全天")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Theme.fg4)
+                .frame(width: gutterW, alignment: .trailing)
+                .padding(.trailing, 8)
+
+            HStack(spacing: 0) {
+                ForEach(visibleDates, id: \.self) { _ in
+                    Rectangle()
+                        .fill(Color.clear)
+                        .frame(maxWidth: .infinity)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Theme.line).frame(width: 0.5)
+                        }
+                }
+            }
+        }
+        .frame(height: 24)
+    }
+
+    // MARK: 24 小时可滚动时间轴
+
+    private var timeGridScrollView: some View {
+        let currentEvents = previewEvents
+        let colsData = visibleDates.map { ($0, MacCalendarHelper.layoutDayEvents(currentEvents, on: $0)) }
+        let blockBorderColor = isModal ? Theme.canvas : Theme.inspectorCanvas
+
+        return TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            let nowComps = MacCalendarHelper.calendar.dateComponents([.hour, .minute], from: ctx.date)
+            let nowMin = (nowComps.hour ?? 9) * 60 + (nowComps.minute ?? 0)
+            let nowTopPx = CGFloat(nowMin) / 60.0 * hourH
+            let nowLabel = MacCalendarHelper.formatMinToHHMM(nowMin)
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    HStack(alignment: .top, spacing: 0) {
+                        // 左侧时间刻度槽 + 红色当前时间胶囊
+                        ZStack(alignment: .topTrailing) {
+                            Color.clear.frame(width: gutterW, height: totalH)
+
+                            ForEach(0..<24, id: \.self) { h in
+                                Color.clear
+                                    .frame(width: 1, height: hourH)
+                                    .offset(y: CGFloat(h) * hourH)
+                                    .id("cal-h-\(h)")
+
+                                if h > 0 && abs(CGFloat(h) * hourH - nowTopPx) >= 14 {
+                                    Text(String(format: "%02d:00", h))
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(Theme.fg4)
+                                        .padding(.trailing, 7)
+                                        .offset(y: CGFloat(h) * hourH - 6)
+                                }
+                            }
+
+                            // 红色当前时间胶囊
+                            Text(nowLabel)
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4.5)
+                                .frame(height: 17)
+                                .background(Color(nsColor: NSColor(hex: 0xe0483e)), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .padding(.trailing, 4)
+                                .offset(y: max(0, nowTopPx - 8.5))
+                                .zIndex(15)
+                        }
+                        .frame(width: gutterW, height: totalH)
+
+                        // 右侧日列区域
+                        GeometryReader { geo in
+                            let colCount = max(1, visibleDates.count)
+                            let colW = geo.size.width / CGFloat(colCount)
+
+                            ZStack(alignment: .topLeading) {
+                                // 24 小时水平格线 + 半小时虚线
+                                ForEach(0..<24, id: \.self) { h in
+                                    if h > 0 {
+                                        Rectangle()
+                                            .fill(Theme.line)
+                                            .frame(width: geo.size.width, height: 0.5)
+                                            .offset(y: CGFloat(h) * hourH)
+                                            .allowsHitTesting(false)
+                                    }
+                                    Path { p in
+                                        let y = CGFloat(h) * hourH + hourH / 2
+                                        p.move(to: CGPoint(x: 0, y: y))
+                                        p.addLine(to: CGPoint(x: geo.size.width, y: y))
+                                    }
+                                    .stroke(Theme.line.opacity(0.42), style: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                                    .allowsHitTesting(false)
+                                }
+
+                                // 实时红色当前时间线
+                                ZStack(alignment: .leading) {
+                                    Rectangle()
+                                        .fill(Color(nsColor: NSColor(hex: 0xe0483e)))
+                                        .frame(width: geo.size.width, height: 1.5)
+                                    Circle()
+                                        .fill(Color(nsColor: NSColor(hex: 0xe0483e)))
+                                        .frame(width: 6, height: 6)
+                                        .offset(x: -3)
+                                }
+                                .offset(y: nowTopPx - 3)
+                                .zIndex(14)
+                                .allowsHitTesting(false)
+
+                                // 日列背景（支持拖拽创建）+ 日程块
+                                ForEach(Array(colsData.enumerated()), id: \.element.0) { colIdx, colPair in
+                                    let iso = colPair.0
+                                    let items = colPair.1
+                                    let colX = CGFloat(colIdx) * colW
+
+                                    // 空白列画布：点击/拖拽新建日程
+                                    Color.clear
+                                        .frame(width: colW, height: totalH)
+                                        .contentShape(Rectangle())
+                                        .overlay(alignment: .leading) {
+                                            Rectangle().fill(Theme.line).frame(width: 0.5)
+                                        }
+                                        .gesture(
+                                            DragGesture(minimumDistance: 0, coordinateSpace: .named("notionCalCols"))
+                                                .onChanged { val in
+                                                    guard server.isOnline else { return }
+                                                    let startMin = max(0, min(23 * 60 + 45, MacCalendarHelper.snapMinutes(Double(val.startLocation.y / hourH) * 60)))
+                                                    let curMin = max(0, min(24 * 60, MacCalendarHelper.snapMinutes(Double(val.location.y / hourH) * 60)))
+                                                    createDrag = (iso, startMin, curMin)
+                                                }
+                                                .onEnded { val in
+                                                    guard server.isOnline else {
+                                                        createDrag = nil
+                                                        return
+                                                    }
+                                                    let anchor = createDrag?.anchorMin ?? MacCalendarHelper.snapMinutes(Double(val.startLocation.y / hourH) * 60)
+                                                    let cur = createDrag?.currentMin ?? anchor
+                                                    createDrag = nil
+                                                    let lo = max(0, min(23 * 60 + 45, min(anchor, cur)))
+                                                    let hi = max(anchor, cur)
+                                                    let dur = (hi - lo >= 15) ? (hi - lo) : 60
+                                                    onOpenNew(MacCalendarEventDraft(
+                                                        date: iso,
+                                                        startHour: lo / 60,
+                                                        startMinute: lo % 60,
+                                                        durationMinutes: min(dur, 24 * 60 - lo)
+                                                    ))
+                                                }
+                                        )
+                                        .offset(x: colX)
+
+                                    // 拖拽新建预览块
+                                    if let cd = createDrag, cd.date == iso {
+                                        let lo = min(cd.anchorMin, cd.currentMin)
+                                        let hi = max(lo + 30, max(cd.anchorMin, cd.currentMin))
+                                        let topY = CGFloat(lo) / 60.0 * hourH
+                                        let hPx = max(20, CGFloat(hi - lo) / 60.0 * hourH)
+                                        Text("新日程 · \(MacCalendarHelper.formatMinToHHMM(lo)) – \(MacCalendarHelper.formatMinToHHMM(hi))")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(isDark ? Color(nsColor: NSColor(hex: 0xd0ecfc)) : Color(nsColor: NSColor(hex: 0x1b4a69)))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 3)
+                                            .frame(width: max(30, colW - 6), height: hPx, alignment: .topLeading)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .fill(Color(nsColor: NSColor(hex: 0x5ca7d6)).opacity(isDark ? 0.30 : 0.34))
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .strokeBorder(Color(nsColor: NSColor(hex: 0x5ca7d6)), lineWidth: 1)
+                                            )
+                                            .offset(x: colX + 3, y: topY)
+                                            .zIndex(20)
+                                            .allowsHitTesting(false)
+                                    }
+
+                                    // 已有个人日程块
+                                    ForEach(items) { inst in
+                                        let pal = MacCalendarColor.palette(for: inst.event.color, isDark: isDark)
+                                        let topY = CGFloat(inst.startMin) / 60.0 * hourH
+                                        let heightPx = max(22, CGFloat(inst.endMin - inst.startMin) / 60.0 * hourH - 2)
+                                        let subW = colW / CGFloat(max(1, inst.cols))
+                                        let blockX = colX + CGFloat(inst.col) * subW + 2
+                                        let blockW = max(28, subW - 4)
+                                        let compact = heightPx < 36
+                                        let done = inst.event.completed == true
+                                        let isDraggingThis = (moveDrag?.event.id == inst.event.id) || (resizeDrag?.event.id == inst.event.id)
+
+                                        ZStack(alignment: .bottom) {
+                                            HStack(spacing: 0) {
+                                                Rectangle()
+                                                    .fill(pal.bar)
+                                                    .frame(width: 3.5)
+
+                                                Group {
+                                                    if compact {
+                                                        HStack(spacing: 5) {
+                                                            Text(inst.event.title)
+                                                                .font(.system(size: 11.5, weight: .medium))
+                                                                .strikethrough(done)
+                                                                .foregroundStyle(pal.title)
+                                                                .lineLimit(1)
+                                                            Text("\(MacCalendarHelper.formatMinToHHMM(inst.startMin))")
+                                                                .font(.system(size: 10, design: .monospaced))
+                                                                .foregroundStyle(pal.meta)
+                                                                .lineLimit(1)
+                                                        }
+                                                    } else {
+                                                        VStack(alignment: .leading, spacing: 1.5) {
+                                                            Text(inst.event.title)
+                                                                .font(.system(size: 11.5, weight: .medium))
+                                                                .strikethrough(done)
+                                                                .foregroundStyle(pal.title)
+                                                                .lineLimit(1)
+                                                            Text("\(MacCalendarHelper.formatMinToHHMM(inst.startMin)) – \(MacCalendarHelper.formatMinToHHMM(inst.endMin))")
+                                                                .font(.system(size: 10, design: .monospaced))
+                                                                .foregroundStyle(pal.meta)
+                                                                .lineLimit(1)
+                                                            if heightPx >= 58, let note = inst.event.note, !note.isEmpty {
+                                                                Text(note)
+                                                                    .font(.system(size: 10.5))
+                                                                    .foregroundStyle(pal.meta.opacity(0.88))
+                                                                    .lineLimit(2)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, compact ? 2 : 4)
+                                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .leading : .topLeading)
+                                            }
+                                            .frame(width: blockW, height: heightPx)
+                                            .background(pal.bg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .strokeBorder(blockBorderColor, lineWidth: 1)
+                                            )
+                                            .opacity(done ? 0.52 : (isDraggingThis ? 0.88 : 1))
+                                            .shadow(color: isDraggingThis ? Theme.shadow : .clear, radius: 6, y: 3)
+                                            .contentShape(Rectangle())
+                                            .onTapGesture {
+                                                onOpenEdit(inst.event)
+                                            }
+                                            .gesture(
+                                                DragGesture(minimumDistance: 5, coordinateSpace: .named("notionCalCols"))
+                                                    .onChanged { val in
+                                                        let cursorMin = Double(val.location.y / hourH) * 60.0
+                                                        let grabOffset: Double
+                                                        if let existing = moveDrag, existing.event.id == inst.event.id {
+                                                            grabOffset = existing.grabOffsetMin
+                                                        } else {
+                                                            let startCursorMin = Double(val.startLocation.y / hourH) * 60.0
+                                                            grabOffset = max(0, startCursorMin - Double(inst.startMin))
+                                                        }
+                                                        let dur = inst.endMin - inst.startMin
+                                                        let rawStart = cursorMin - grabOffset
+                                                        let maxStart = max(0, 24 * 60 - dur)
+                                                        let snappedStart = max(0, min(maxStart, MacCalendarHelper.snapMinutes(rawStart)))
+
+                                                        var targetDate = inst.date
+                                                        if visibleDates.count > 1 && colW > 0 {
+                                                            let cIdx = max(0, min(visibleDates.count - 1, Int(floor(val.location.x / colW))))
+                                                            targetDate = visibleDates[cIdx]
+                                                        }
+                                                        moveDrag = (inst.event, inst.date, inst.startMin, dur, grabOffset, targetDate, snappedStart)
+                                                    }
+                                                    .onEnded { _ in
+                                                        if let mv = moveDrag {
+                                                            moveDrag = nil
+                                                            if mv.targetDate != mv.originDate || mv.targetStartMin != mv.originStartMin {
+                                                                patchEvent(
+                                                                    mv.event,
+                                                                    date: mv.targetDate,
+                                                                    startHour: mv.targetStartMin / 60,
+                                                                    startMinute: mv.targetStartMin % 60
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                            )
+
+                                            // 底部拉动调整时长手柄
+                                            Color.clear
+                                                .frame(width: blockW, height: 7)
+                                                .contentShape(Rectangle())
+                                                .gesture(
+                                                    DragGesture(minimumDistance: 3, coordinateSpace: .named("notionCalCols"))
+                                                        .onChanged { val in
+                                                            let originDur = resizeDrag?.originDur ?? (inst.endMin - inst.startMin)
+                                                            let deltaMin = Double(val.translation.height / hourH) * 60.0
+                                                            let maxDur = 24 * 60 - inst.startMin
+                                                            let nextDur = max(15, min(maxDur, MacCalendarHelper.snapMinutes(Double(originDur) + deltaMin)))
+                                                            resizeDrag = (inst.event, inst.startMin, originDur, nextDur)
+                                                        }
+                                                        .onEnded { _ in
+                                                            if let rz = resizeDrag {
+                                                                resizeDrag = nil
+                                                                if rz.targetDur != rz.originDur {
+                                                                    patchEvent(rz.event, durationMinutes: rz.targetDur)
+                                                                }
+                                                            }
+                                                        }
+                                                )
+                                        }
+                                        .offset(x: blockX, y: topY + 1)
+                                        .zIndex(isDraggingThis ? 25 : Double(4 + inst.col))
+                                        .help("\(inst.event.title)\n\(MacCalendarHelper.formatMinToHHMM(inst.startMin)) – \(MacCalendarHelper.formatMinToHHMM(inst.endMin))")
+                                    }
+                                }
+                            }
+                            .coordinateSpace(name: "notionCalCols")
+                        }
+                        .frame(height: totalH)
+                    }
+                    .frame(height: totalH)
+                }
+                .onAppear {
+                    if !didInitialScroll {
+                        didInitialScroll = true
+                        let targetH = max(0, (nowComps.hour ?? 9) - 2)
+                        DispatchQueue.main.async {
+                            proxy.scrollTo("cal-h-\(targetH)", anchor: .top)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-// MARK: - macOS 原生日程新建 / 编辑弹窗
+// MARK: - 个人日程新建 / 编辑弹窗（对齐 Windows NotionEventModal）
 
 @MainActor
-struct MacScheduleEditorSheet: View {
+private struct NotionEventEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     let workspace: MacHostWorkspaceStore
-    let existing: MacScheduleOccurrence?
+    let editing: CalendarModalEditing
 
     @State private var title: String
-    @State private var kind: MacScheduleKind
-    @State private var eventDate: Date
-    @State private var durationMinutes: Int
+    @State private var eventDay: Date
+    @State private var startTime: Date
+    @State private var endTime: Date
     @State private var repeatRule: String
-    @State private var selectedBotID: String
+    @State private var color: MacCalendarColor
     @State private var note: String
+    @State private var completed: Bool
     @State private var saving = false
     @State private var error: String?
 
-    private let durationChoices = [15, 30, 45, 60, 90, 120]
     private let repeatChoices: [(String, String)] = [
         ("once", "不重复"),
         ("daily", "每天"),
@@ -655,210 +1031,242 @@ struct MacScheduleEditorSheet: View {
         ("weekly", "每周"),
     ]
 
-    init(workspace: MacHostWorkspaceStore, existing: MacScheduleOccurrence? = nil, defaultDate: Date = Date()) {
+    init(workspace: MacHostWorkspaceStore, editing: CalendarModalEditing) {
         self.workspace = workspace
-        self.existing = existing
+        self.editing = editing
 
-        let initialKind: MacScheduleKind = existing?.kind ?? .bot
-        let initialDate: Date = {
-            let base = existing.flatMap { MacCalendarHelper.date(from: $0.dateKey) } ?? defaultDate
-            let h = existing?.startHour ?? 9
-            let m = existing?.startMinute ?? 0
-            return MacCalendarHelper.calendar.date(bySettingHour: h, minute: m, second: 0, of: base) ?? base
-        }()
+        let cal = MacCalendarHelper.calendar
+        let baseDay: Date
+        let sh: Int
+        let sm: Int
+        let dur: Int
 
-        let initialRepeat: String = {
-            if let per = existing?.rawPersonalEvent { return per.repeat_rule }
-            if let bot = existing?.rawBotSchedule {
-                if bot.kind == "daily" { return "daily" }
-                if bot.kind == "weekly" {
-                    let s = Set(bot.weekdays ?? [])
-                    return s == Set([1, 2, 3, 4, 5]) ? "weekdays" : "weekly"
-                }
-                return "once"
-            }
-            return initialKind == .bot ? "daily" : "once"
-        }()
+        switch editing {
+        case .create(let draft):
+            baseDay = MacCalendarHelper.date(from: draft.date) ?? Date()
+            sh = draft.startHour
+            sm = draft.startMinute
+            dur = draft.durationMinutes
+            _title = State(initialValue: "")
+            _repeatRule = State(initialValue: "once")
+            _color = State(initialValue: .blue)
+            _note = State(initialValue: "")
+            _completed = State(initialValue: false)
+        case .edit(let item):
+            baseDay = MacCalendarHelper.date(from: item.date) ?? Date()
+            sh = item.start_hour
+            sm = item.start_minute
+            dur = max(15, item.duration_minutes)
+            _title = State(initialValue: item.title)
+            _repeatRule = State(initialValue: item.repeat_rule)
+            _color = State(initialValue: MacCalendarColor(rawValue: item.color ?? "blue") ?? .blue)
+            _note = State(initialValue: item.note ?? "")
+            _completed = State(initialValue: item.completed ?? false)
+        }
 
-        self._title = State(initialValue: existing?.title ?? "")
-        self._kind = State(initialValue: initialKind)
-        self._eventDate = State(initialValue: initialDate)
-        self._durationMinutes = State(initialValue: existing?.durationMinutes ?? 30)
-        self._repeatRule = State(initialValue: initialRepeat)
-        self._selectedBotID = State(initialValue: existing?.botID ?? workspace.localBots.first?.id ?? "main")
-        self._note = State(initialValue: existing?.noteOrPrompt ?? "")
+        let startDate = cal.date(bySettingHour: sh, minute: sm, second: 0, of: baseDay) ?? baseDay
+        let endTotalMin = min(23 * 60 + 55, sh * 60 + sm + dur)
+        let endDate = cal.date(bySettingHour: endTotalMin / 60, minute: endTotalMin % 60, second: 0, of: baseDay) ?? startDate.addingTimeInterval(TimeInterval(dur * 60))
+
+        _eventDay = State(initialValue: baseDay)
+        _startTime = State(initialValue: startDate)
+        _endTime = State(initialValue: endDate)
+    }
+
+    private var computedDurationMinutes: Int {
+        let cal = MacCalendarHelper.calendar
+        let sc = cal.dateComponents([.hour, .minute], from: startTime)
+        let ec = cal.dateComponents([.hour, .minute], from: endTime)
+        let diff = (ec.hour ?? 10) * 60 + (ec.minute ?? 0) - ((sc.hour ?? 9) * 60 + (sc.minute ?? 0))
+        return diff
+    }
+
+    private var isEdit: Bool {
+        if case .edit = editing { return true }
+        return false
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(existing == nil ? "新建日程" : "编辑日程")
-                .font(.system(size: 15, weight: .semibold))
-
-            if existing == nil {
-                Picker("", selection: $kind) {
-                    ForEach(MacScheduleKind.allCases, id: \.self) { k in
-                        Text(k.rawValue).tag(k)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+            HStack {
+                Text(isEdit ? "编辑个人日程" : "新建个人日程")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(IconButtonStyle(size: 24))
             }
-
-            Form {
-                TextField(kind == .bot ? "任务名称" : "日程标题", text: $title)
-
-                if kind == .bot && !workspace.localBots.isEmpty {
-                    Picker("执行 Bot", selection: $selectedBotID) {
-                        ForEach(workspace.localBots) { bot in
-                            Text(bot.name).tag(bot.id)
-                        }
-                    }
-                    .disabled(existing != nil)
-                }
-
-                DatePicker("时间", selection: $eventDate, displayedComponents: [.date, .hourAndMinute])
-
-                if kind == .personal {
-                    Picker("时长", selection: $durationMinutes) {
-                        ForEach(durationChoices, id: \.self) { d in
-                            Text(d < 60 ? "\(d) 分钟" : "\(d / 60) 小时" + (d % 60 == 0 ? "" : " \(d % 60) 分")).tag(d)
-                        }
-                    }
-                }
-
-                Picker("重复", selection: $repeatRule) {
-                    ForEach(repeatChoices, id: \.0) { item in
-                        Text(item.1).tag(item.0)
-                    }
-                }
-
-                TextField(kind == .bot ? "执行指令" : "备注", text: $note, axis: .vertical)
-                    .lineLimit(2...4)
-            }
-            .formStyle(.columns)
 
             if let error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Theme.danger)
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.danger)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 11) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("日程标题").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.fg3)
+                    TextField("例如：项目周会、深度开发、健身", text: $title)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { save() }
+                }
+
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("日期").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.fg3)
+                        DatePicker("", selection: $eventDay, displayedComponents: .date)
+                            .labelsHidden()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("开始").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.fg3)
+                        DatePicker("", selection: $startTime, displayedComponents: .hourAndMinute)
+                            .labelsHidden()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("结束（\(max(0, computedDurationMinutes))m）").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.fg3)
+                        DatePicker("", selection: $endTime, displayedComponents: .hourAndMinute)
+                            .labelsHidden()
+                    }
+                }
+
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("重复").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.fg3)
+                        Picker("", selection: $repeatRule) {
+                            ForEach(repeatChoices, id: \.0) { item in
+                                Text(item.1).tag(item.0)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 120)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("颜色标签").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.fg3)
+                        HStack(spacing: 8) {
+                            ForEach(MacCalendarColor.allCases) { c in
+                                let selected = color == c
+                                Button {
+                                    color = c
+                                } label: {
+                                    ZStack {
+                                        Circle()
+                                            .fill(c.dotColor)
+                                            .frame(width: 22, height: 22)
+                                        if selected {
+                                            Circle()
+                                                .strokeBorder(Theme.fg, lineWidth: 2)
+                                                .frame(width: 22, height: 22)
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .help(c.label)
+                            }
+                        }
+                        .frame(height: 26)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("备注").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.fg3)
+                    TextField("会议链接、地点或要点…", text: $note, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(3...5)
+                }
+
+                if isEdit {
+                    Toggle("标记为已完成", isOn: $completed)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12.5))
+                }
             }
 
             HStack(spacing: 8) {
-                if let existing {
-                    Button("删除", role: .destructive) { deleteExisting(existing) }
-                        .buttonStyle(PillButtonStyle(kind: .danger, compact: true))
-                        .disabled(saving)
-
-                    if existing.kind == .bot, let botID = existing.botID {
-                        Button("立即运行") {
-                            Task {
-                                do {
-                                    try await workspace.runBotScheduleNow(botID: botID, scheduleID: existing.sourceID)
-                                    dismiss()
-                                } catch { self.error = error.localizedDescription }
-                            }
-                        }
-                        .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
-                        .disabled(saving)
+                if case .edit(let item) = editing {
+                    Button("删除", role: .destructive) {
+                        deleteItem(item)
                     }
+                    .buttonStyle(PillButtonStyle(kind: .danger, compact: true))
+                    .disabled(saving)
                 }
 
                 Spacer()
 
                 Button("取消") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
+                    .buttonStyle(PillButtonStyle(kind: .quiet, compact: true))
 
                 Button(saving ? "保存中…" : "保存") { save() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(PillButtonStyle(kind: .primary, compact: true))
                     .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .padding(.top, 4)
         }
-        .padding(20)
-        .frame(width: 420)
+        .padding(18)
+        .frame(width: 430)
     }
 
     private func save() {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanTitle.isEmpty else { error = "请填写标题"; return }
+        guard !cleanTitle.isEmpty else { return }
+        let dur = computedDurationMinutes
+        if dur < 15 {
+            error = "结束时间需晚于开始时间至少 15 分钟"
+            return
+        }
+        let cal = MacCalendarHelper.calendar
+        let sc = cal.dateComponents([.hour, .minute], from: startTime)
         let cleanNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let comps = MacCalendarHelper.calendar.dateComponents([.hour, .minute], from: eventDate)
-        let hour = comps.hour ?? 9
-        let minute = comps.minute ?? 0
 
         saving = true
         error = nil
         Task {
             do {
-                if kind == .bot {
-                    let schedKind: String
-                    var weekdays: [Int]? = nil
-                    var atLocal: String? = nil
-                    switch repeatRule {
-                    case "daily": schedKind = "daily"
-                    case "weekdays": schedKind = "weekly"; weekdays = [1, 2, 3, 4, 5]
-                    case "weekly": schedKind = "weekly"; weekdays = [MacCalendarHelper.goWeekday(eventDate)]
-                    default:
-                        schedKind = "once"
-                        let f = DateFormatter()
-                        f.dateFormat = "yyyy-MM-dd HH:mm"
-                        atLocal = f.string(from: eventDate)
-                    }
-                    let draft = ScheduleDraftPayload(
-                        title: cleanTitle,
-                        prompt: cleanNote.isEmpty ? cleanTitle : cleanNote,
-                        kind: schedKind,
-                        timezone: TimeZone.current.identifier,
-                        at_local: atLocal,
-                        hour: hour,
-                        minute: minute,
-                        weekdays: weekdays,
-                        enabled: existing?.enabled ?? true
-                    )
-                    if let existing, existing.kind == .bot, let botID = existing.botID {
-                        try await workspace.updateBotSchedule(botID: botID, scheduleID: existing.sourceID, draft: draft)
-                    } else {
-                        try await workspace.createBotSchedule(botID: selectedBotID, draft: draft)
-                    }
+                let existingID: String
+                if case .edit(let item) = editing { existingID = item.id } else { existingID = "" }
+                let ev = PersonalCalendarEvent(
+                    id: existingID,
+                    title: cleanTitle,
+                    date: MacCalendarHelper.dayKey(eventDay),
+                    start_hour: sc.hour ?? 9,
+                    start_minute: sc.minute ?? 0,
+                    duration_minutes: dur,
+                    repeat_rule: repeatRule,
+                    color: color.rawValue,
+                    note: cleanNote.isEmpty ? nil : cleanNote,
+                    completed: completed
+                )
+                if case .edit = editing {
+                    try await workspace.updatePersonalEvent(ev)
                 } else {
-                    let ev = PersonalCalendarEvent(
-                        id: existing?.sourceID ?? "",
-                        title: cleanTitle,
-                        date: MacCalendarHelper.dayKey(eventDate),
-                        start_hour: hour,
-                        start_minute: minute,
-                        duration_minutes: durationMinutes,
-                        repeat_rule: repeatRule,
-                        note: cleanNote.isEmpty ? nil : cleanNote,
-                        completed: existing?.rawPersonalEvent?.completed
-                    )
-                    if let existing, existing.kind == .personal {
-                        try await workspace.updatePersonalEvent(ev)
-                    } else {
-                        try await workspace.createPersonalEvent(ev)
-                    }
+                    try await workspace.createPersonalEvent(ev)
                 }
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
+                saving = false
             }
-            saving = false
         }
     }
 
-    private func deleteExisting(_ occ: MacScheduleOccurrence) {
+    private func deleteItem(_ item: PersonalCalendarEvent) {
         saving = true
         Task {
             do {
-                if occ.kind == .bot, let botID = occ.botID {
-                    try await workspace.deleteBotSchedule(botID: botID, scheduleID: occ.sourceID)
-                } else {
-                    try await workspace.deletePersonalEvent(occ.sourceID)
-                }
+                try await workspace.deletePersonalEvent(item.id)
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
+                saving = false
             }
-            saving = false
         }
     }
 }

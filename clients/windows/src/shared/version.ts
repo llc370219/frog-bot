@@ -1,10 +1,10 @@
 // Client <-> Server version compatibility and semver helpers.
 
 export const MIN_SERVER_VERSION = 'v0.1.14'
-export const RECOMMENDED_SERVER_VERSION = 'v0.1.15-beta.1'
+export const RECOMMENDED_SERVER_VERSION = 'v0.1.15'
 export const COMPATIBLE_SERVER_LABEL = `推荐 ${RECOMMENDED_SERVER_VERSION}+（基础兼容 ${MIN_SERVER_VERSION}+）`
 export const COMPATIBLE_SERVER_NOTE =
-  '基础对话与编码兼容 v0.1.14+；6 模式定时任务、AI 个人日程管理与全局备忘录需服务端 v0.1.15-beta.1+'
+  '基础对话与编码兼容 v0.1.14+；6 模式定时任务、AI 个人日程管理与全局备忘录需服务端 v0.1.15+'
 
 export interface ParsedSemver {
   major: number

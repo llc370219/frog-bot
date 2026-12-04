@@ -160,6 +160,20 @@ final class AppModel {
 
     func session(_ ref: BotRef) -> BotSession? { sessions[ref] }
 
+    /// 返回该服务器下所有已创建的 Bot 会话（通过遍历 server.devices 确保 SwiftUI 视图订阅设备变更）
+    func sessions(of server: ServerEntry) -> [BotSession] {
+        var out: [BotSession] = []
+        for g in server.devices {
+            for b in g.bots {
+                let ref = BotRef(server: server.id, device: g.id, bot: b.id)
+                if let s = sessions[ref] {
+                    out.append(s)
+                }
+            }
+        }
+        return out
+    }
+
     // MARK: 服务器
 
     private func persist() {

@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 /// App 里的页面（导航栈的路径）
 enum Nav: Hashable {
     case chat(BotRef)
+    case memoEditor(server: UUID, memoID: String?)
     case projectDetail(server: UUID, projectID: String)
     case scheduler(BotRef)
     case knowledge(BotRef)
@@ -89,7 +90,7 @@ struct RootView: View {
             }
             .navigationDestination(for: Nav.self) { nav in
                 switch nav {
-                case .chat, .agyChat, .projectDetail, .sshTerminal:
+                case .chat, .agyChat, .projectDetail, .memoEditor, .sshTerminal:
                     destination(nav)
                         .toolbar(.hidden, for: .navigationBar)
                 default:
@@ -126,7 +127,7 @@ struct RootView: View {
         }
     }
 
-    /// 调试用：`-frogHost http://127.0.0.1:PORT -frogScreen bot|coding|schedule|scheduleGrid|projects|chat|tasks|settings|...`
+    /// 调试用：`-frogHost http://127.0.0.1:PORT -frogScreen bot|coding|schedule|scheduleGrid|memos|chat|tasks|settings|...`
     private func debugScreen() async {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
@@ -149,8 +150,8 @@ struct RootView: View {
         case "scheduleGrid":
             DebugFlags.scheduleGrid = true
             UserDefaults.standard.set(HomeTab.schedule.rawValue, forKey: "home.tab"); return
-        case "projects":
-            UserDefaults.standard.set(HomeTab.projects.rawValue, forKey: "home.tab"); return
+        case "memos", "projects":
+            UserDefaults.standard.set(HomeTab.memos.rawValue, forKey: "home.tab"); return
         case "sshSettings":
             UserDefaults.standard.set(true, forKey: Prefs.developerMode)
             UserDefaults.standard.set(true, forKey: Prefs.sshEnabled)
@@ -210,6 +211,12 @@ struct RootView: View {
                 ChatView(session: s, path: $path)
             } else {
                 Unavailable(text: "这个 Bot 现在连不上。服务器离线或 Bot 已删除。")
+            }
+        case .memoEditor(let id, let memoID):
+            if let s = model.server(id) {
+                MemoEditorView(server: s, initialMemoID: memoID, path: $path)
+            } else {
+                Unavailable(text: "这台服务器已经移除了。")
             }
         case .projectDetail(let id, let projectID):
             if let s = model.server(id) {

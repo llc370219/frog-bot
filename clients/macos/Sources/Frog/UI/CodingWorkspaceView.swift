@@ -1,7 +1,52 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-// MARK: - macOS 原生 Coding 工作台（无气泡文档流：左侧绿条指令块 + 全宽平坦 Markdown + 垂直连线 Tool Timeline）
+// MARK: - macOS 原生 Coding 工作台（对齐 Windows CodingWorkspace.tsx：用户气泡 + 无边框富文本 CLI Markdown + 附件上传/拖拽/粘贴）
+
+private struct PendingCodingUpload: Identifiable {
+    let id = UUID()
+    var name: String
+    var size: Int
+    var previewImage: NSImage?
+    var uploading: Bool = true
+    var error: String?
+    var attachment: Attachment?
+}
+
+private enum CodingAttachmentHelper {
+    static func isImageFileName(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return ["png", "jpg", "jpeg", "gif", "webp", "bmp", "heic"].contains(ext)
+    }
+
+    static func cleanUploadedDisplayName(_ relPath: String) -> String {
+        let base = relPath.split(separator: "/").last.map(String.init) ?? relPath
+        if let range = base.range(of: #"^att_[a-zA-Z0-9]+_"#, options: .regularExpression) {
+            return String(base[range.upperBound...])
+        }
+        return base
+    }
+
+    static func splitPromptAttachments(_ raw: String) -> (paths: [String], body: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("@") else { return ([], raw) }
+        let lines = trimmed.components(separatedBy: "\n")
+        let firstTokens = lines[0].split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !firstTokens.isEmpty, firstTokens.allSatisfy({ $0.hasPrefix("@.frog-uploads/") }) else {
+            return ([], raw)
+        }
+        let paths = firstTokens.map { String($0.dropFirst()) }
+        let body = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (paths, body)
+    }
+
+    static func normFsPath(_ p: String?) -> String {
+        var s = (p ?? "").replacingOccurrences(of: "\\", with: "/")
+        while s.count > 1 && s.hasSuffix("/") { s.removeLast() }
+        return s.lowercased()
+    }
+}
 
 @MainActor
 struct CodingWorkspaceView: View {
@@ -141,8 +186,48 @@ private struct CodingChatCanvas: View {
     @State private var error: String?
     @State private var showCommands = false
     @State private var pinned = true
+    @State private var uploads: [PendingCodingUpload] = []
+    @State private var pickingFiles = false
+    @State private var dropping = false
+    @State private var composerHeight: CGFloat = 22
+    @State private var composerFocus = 0
 
     private var store: AgyStore { model.agyStore(for: server) }
+
+    /// 解析用于 `/api/agy/projects/{id}/uploads` 的已登记项目 ID（兼容 `cwd:` 会话）。
+    private var uploadProjectID: String? {
+        if !chat.projectID.isEmpty && !chat.projectID.hasPrefix("cwd:") {
+            return chat.projectID
+        }
+        let targetCwd = CodingAttachmentHelper.normFsPath(chat.cwd.isEmpty ? chat.gitRepoRoot : chat.cwd)
+        guard !targetCwd.isEmpty else { return nil }
+        return store.projects.first(where: { p in
+            let pp = CodingAttachmentHelper.normFsPath(p.path)
+            return !pp.isEmpty && (pp == targetCwd || targetCwd.hasPrefix(pp + "/"))
+        })?.id
+    }
+
+    private var activeAgentID: String {
+        chat.agent.isEmpty ? store.activeAgentID : chat.agent
+    }
+
+    private var activeAgentLabel: String {
+        CodingAgentMeta.displayName(activeAgentID, fallback: chat.agentName.isEmpty ? nil : chat.agentName)
+    }
+
+    private var readyAttachments: [Attachment] {
+        uploads.compactMap(\.attachment)
+    }
+
+    private var uploadingAny: Bool {
+        uploads.contains(where: \.uploading)
+    }
+
+    private var canSend: Bool {
+        (!chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !readyAttachments.isEmpty)
+            && !uploadingAny
+            && !sending
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -164,8 +249,15 @@ private struct CodingChatCanvas: View {
                             .padding(.top, 90)
                         }
 
-                        ForEach(Array(chat.messages.enumerated()), id: \.element.id) { idx, msg in
-                            CodingTurnBlock(message: msg, showDivider: idx > 0 && msg.role == "user")
+                        ForEach(Array(chat.messages.enumerated()), id: \.element.id) { _, msg in
+                            CodingTurnBlock(
+                                message: msg,
+                                agentID: activeAgentID,
+                                agentLabel: activeAgentLabel,
+                                chat: chat,
+                                uploadProjectID: uploadProjectID,
+                                onDownload: { relPath in downloadCodingFile(relPath) }
+                            )
                         }
 
                         ForEach(chat.pendingPermissions) { perm in
@@ -177,27 +269,34 @@ private struct CodingChatCanvas: View {
                             }
                         }
 
-                        if chat.busy {
+                        if chat.busy || !chat.streaming.isEmpty || !chat.thinking.isEmpty || !chat.liveTools.isEmpty {
                             liveStreamBlock
                         }
 
                         Color.clear.frame(height: 12).id("coding-bottom")
                     }
-                    .frame(maxWidth: 780, alignment: .leading)
+                    .frame(maxWidth: 800, alignment: .leading)
                     .padding(.horizontal, 28)
                     .padding(.top, 22)
                     .padding(.bottom, 18)
                     .frame(maxWidth: .infinity)
                 }
                 .background {
-                    let agentID = chat.agent.isEmpty ? store.activeAgentID : chat.agent
+                    let agentID = activeAgentID
                     VStack(spacing: 14) {
                         AgentIcon(id: agentID, size: 68)
                             .opacity(0.36)
-                        Text(CodingAgentMeta.displayName(agentID, fallback: chat.agentName.isEmpty ? nil : chat.agentName))
+                        Text(activeAgentLabel)
                             .font(.system(size: 19, weight: .semibold))
                             .foregroundStyle(Theme.fg4)
                             .lineLimit(1)
+                        if !chat.cwd.isEmpty {
+                            Text(chat.cwd)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(Theme.fg4)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
                     }
                     .offset(y: -16)
                     .opacity(showEmptyLogo ? 1 : 0)
@@ -216,9 +315,45 @@ private struct CodingChatCanvas: View {
             composerDock
         }
         .background(Theme.canvas)
+        .overlay {
+            if dropping {
+                ZStack {
+                    Color.black.opacity(0.28)
+                    VStack(spacing: 8) {
+                        Image(systemName: "arrow.down.doc")
+                            .font(.system(size: 28, weight: .light))
+                        Text("松开即可添加附件到项目")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundStyle(Theme.fg)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 18)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line2, lineWidth: 1))
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
+            acceptDrop(providers)
+            return true
+        }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result {
+                attachFiles(urls)
+            }
+        }
         .navigationTitle(chat.title.isEmpty ? "新对话" : chat.title)
         .navigationSubtitle(store.activeProject?.name ?? server.name)
-        .onAppear { chat.start() }
+        .onAppear {
+            chat.start()
+            composerFocus += 1
+        }
+        .onChange(of: chat.sessionID) { _, _ in
+            uploads = []
+            error = nil
+            composerFocus += 1
+        }
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool) {
@@ -442,31 +577,41 @@ private struct CodingChatCanvas: View {
     }
 
     private var liveStreamBlock: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !chat.thinking.isEmpty {
-                ThinkingBlock(text: chat.thinking, live: true, startedAt: chat.thinkStart, endedAt: chat.thinkEnd)
-            }
-            if !chat.liveTools.isEmpty {
-                MacToolTimeline(tools: chat.liveTools)
-            }
-            if !chat.streaming.isEmpty {
-                MarkdownView(text: chat.streaming, streaming: true, fontSize: 14.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else if chat.thinking.isEmpty || chat.thinkEnd > 0 {
-                HStack(spacing: 8) {
-                    Spinner(size: 13, tint: Theme.accent)
-                    Text("Agent 正在执行…")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.fg3)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                AgentIcon(id: activeAgentID, size: 20)
+                Text(activeAgentLabel)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.fg2)
+                if chat.busy {
+                    HStack(spacing: 5) {
+                        Spinner(size: 11, tint: Theme.accent)
+                        Text("正在执行…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.fg3)
+                    }
                 }
-                .padding(.vertical, 2)
             }
+
+            VStack(alignment: .leading, spacing: 10) {
+                if !chat.thinking.isEmpty {
+                    ThinkingBlock(text: chat.thinking, live: chat.thinkEnd == 0, startedAt: chat.thinkStart, endedAt: chat.thinkEnd)
+                }
+                if !chat.liveTools.isEmpty {
+                    MacToolTimeline(tools: chat.liveTools)
+                }
+                if !chat.streaming.isEmpty {
+                    MarkdownView(text: chat.streaming, streaming: true, fontSize: 14.5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.leading, 27)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .rise()
     }
 
-    // MARK: 底部输入栏
+    // MARK: 底部输入栏（支持附件选择 / 拖拽 / 剪贴板截图粘贴 / Queue & Steer）
 
     private var composerDock: some View {
         VStack(spacing: 8) {
@@ -481,7 +626,7 @@ private struct CodingChatCanvas: View {
                 }
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.danger)
-                .frame(maxWidth: 780)
+                .frame(maxWidth: 800)
             }
 
             if !chat.queue.isEmpty {
@@ -516,7 +661,7 @@ private struct CodingChatCanvas: View {
                         }
                     }
                 }
-                .frame(maxWidth: 780)
+                .frame(maxWidth: 800)
             }
 
             if showCommands && !chat.commands.isEmpty {
@@ -548,90 +693,116 @@ private struct CodingChatCanvas: View {
                         }
                     }
                 }
-                .frame(maxWidth: 780)
+                .frame(maxWidth: 800)
             }
 
-            HStack(alignment: .bottom, spacing: 8) {
-                if !chat.commands.isEmpty {
-                    Button {
-                        showCommands.toggle()
-                    } label: {
-                        Image(systemName: "slash.circle")
-                            .font(.system(size: 16))
-                    }
-                    .buttonStyle(IconButtonStyle(size: 28, tint: showCommands ? Theme.accent : Theme.fg3))
-                    .help("斜杠命令")
+            VStack(alignment: .leading, spacing: 8) {
+                if !uploads.isEmpty {
+                    codingUploadsStrip
                 }
 
-                TextField(
-                    chat.busy ? "执行中：Enter 排队追问，点闪电立即插话…" : "输入 Coding 指令…（Return 发送）",
-                    text: $chat.draft,
-                    axis: .vertical
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .lineLimit(1...6)
-                .padding(.vertical, 5)
-                .onSubmit {
-                    send(text: nil, behavior: chat.busy ? "follow_up" : nil)
-                }
-
-                let trimmed = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if chat.busy && trimmed.isEmpty {
+                HStack(alignment: .bottom, spacing: 8) {
                     Button {
-                        Task { try? await chat.stopPrompt() }
+                        if uploadProjectID == nil {
+                            error = "当前会话目录尚未关联为项目，请先在右侧项目列表中关联该项目文件夹后再添加附件。"
+                        } else {
+                            pickingFiles = true
+                        }
                     } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.canvas)
-                            .frame(width: 28, height: 28)
-                            .background(Theme.fg, in: Circle())
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 15))
                     }
-                    .buttonStyle(.plain)
-                    .help("停止当前执行")
-                } else {
-                    if chat.busy && !trimmed.isEmpty {
+                    .buttonStyle(IconButtonStyle(size: 28, tint: Theme.fg3))
+                    .help("添加附件到项目（也可拖拽文件或粘贴截图）")
+
+                    if !chat.commands.isEmpty {
                         Button {
-                            send(text: nil, behavior: "steer")
+                            showCommands.toggle()
                         } label: {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(Theme.warn)
+                            Image(systemName: "slash.circle")
+                                .font(.system(size: 15.5))
+                        }
+                        .buttonStyle(IconButtonStyle(size: 28, tint: showCommands ? Theme.accent : Theme.fg3))
+                        .help("斜杠命令")
+                    }
+
+                    ZStack(alignment: .topLeading) {
+                        if chat.draft.isEmpty {
+                            Text(chat.busy ? "执行中：Enter 排队追问，点闪电立即插话…" : "输入 Coding 指令…（Enter 发送，Shift+Enter 换行，支持粘贴截图）")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Theme.fg4)
+                                .padding(.leading, 5)
+                                .padding(.top, 4)
+                                .allowsHitTesting(false)
+                        }
+                        ComposerTextView(
+                            text: $chat.draft,
+                            height: $composerHeight,
+                            focusTrigger: composerFocus,
+                            onSubmit: { send(text: nil, behavior: chat.busy ? "follow_up" : nil) },
+                            onPasteImage: { name, data in attachData(name: name, data: data) }
+                        )
+                        .frame(height: composerHeight)
+                    }
+                    .padding(.vertical, 3)
+
+                    let hasContent = !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !readyAttachments.isEmpty
+                    if chat.busy && !hasContent {
+                        Button {
+                            Task { try? await chat.stopPrompt() }
+                        } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.canvas)
                                 .frame(width: 28, height: 28)
-                                .background(Theme.warnSoft, in: Circle())
+                                .background(Theme.fg, in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(sending)
-                        .help("打断当前步骤并立刻执行（Steer）")
-                    }
-                    Button {
-                        send(text: nil, behavior: chat.busy ? "follow_up" : nil)
-                    } label: {
-                        Group {
-                            if sending {
-                                ProgressView().controlSize(.mini)
-                            } else if chat.busy {
-                                Image(systemName: "clock")
+                        .help("停止当前执行")
+                    } else {
+                        if chat.busy && hasContent {
+                            Button {
+                                send(text: nil, behavior: "steer")
+                            } label: {
+                                Image(systemName: "bolt.fill")
                                     .font(.system(size: 12, weight: .bold))
-                            } else {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(Theme.warn)
+                                    .frame(width: 28, height: 28)
+                                    .background(Theme.warnSoft, in: Circle())
                             }
+                            .buttonStyle(.plain)
+                            .disabled(!canSend)
+                            .help("打断当前步骤并立刻执行（Steer）")
                         }
-                        .foregroundStyle(Theme.onAccent)
-                        .frame(width: 28, height: 28)
-                        .background(!trimmed.isEmpty && !sending ? Theme.accent : Theme.fg4.opacity(0.4), in: Circle())
+                        Button {
+                            send(text: nil, behavior: chat.busy ? "follow_up" : nil)
+                        } label: {
+                            Group {
+                                if sending {
+                                    ProgressView().controlSize(.mini)
+                                } else if chat.busy {
+                                    Image(systemName: "clock")
+                                        .font(.system(size: 12, weight: .bold))
+                                } else {
+                                    Image(systemName: "arrow.up")
+                                        .font(.system(size: 13, weight: .bold))
+                                }
+                            }
+                            .foregroundStyle(Theme.onAccent)
+                            .frame(width: 28, height: 28)
+                            .background(canSend ? Theme.accent : Theme.fg4.opacity(0.4), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canSend)
+                        .help(chat.busy ? "排队追问" : "发送指令")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(trimmed.isEmpty || sending)
-                    .help(chat.busy ? "排队追问" : "发送指令")
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(Theme.composer, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.8))
-            .frame(maxWidth: 780)
+            .background(Theme.composer, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.line2, lineWidth: 0.7))
+            .frame(maxWidth: 800)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
@@ -639,18 +810,158 @@ private struct CodingChatCanvas: View {
         .background(Theme.canvas)
     }
 
+    private var codingUploadsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(uploads) { u in
+                    HStack(spacing: 6) {
+                        if let img = u.previewImage {
+                            Image(nsImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 24, height: 24)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        } else if u.uploading {
+                            ProgressView().controlSize(.mini)
+                        } else if u.error != nil {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger)
+                        } else {
+                            Image(systemName: CodingAttachmentHelper.isImageFileName(u.name) ? "photo" : "doc")
+                                .foregroundStyle(Theme.accent)
+                        }
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(u.name).lineLimit(1).foregroundStyle(Theme.fg)
+                            Text(u.error ?? (u.uploading ? "上传中…" : Fmt.size(u.size)))
+                                .lineLimit(1)
+                                .foregroundStyle(u.error == nil ? Theme.fg4 : Theme.danger)
+                        }
+                        .frame(maxWidth: 160, alignment: .leading)
+
+                        Button {
+                            uploads.removeAll { $0.id == u.id }
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(IconButtonStyle(size: 18))
+                    }
+                    .font(.system(size: 11))
+                    .padding(.leading, 7)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 4)
+                    .background(Theme.s2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.5))
+                }
+            }
+        }
+    }
+
+    private func attachFiles(_ urls: [URL]) {
+        guard let pid = uploadProjectID else {
+            error = "当前会话目录尚未关联为项目，请先在右侧项目列表中关联该项目文件夹后再添加附件。"
+            return
+        }
+        error = nil
+        for url in urls {
+            let accessed = url.startAccessingSecurityScopedResource()
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let preview = CodingAttachmentHelper.isImageFileName(url.lastPathComponent) ? NSImage(contentsOf: url) : nil
+            let item = PendingCodingUpload(name: url.lastPathComponent, size: size, previewImage: preview)
+            uploads.append(item)
+            Task {
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let att = try await chat.uploadProjectFile(projectID: pid, file: url)
+                    updateUpload(item.id) { $0.uploading = false; $0.attachment = att; $0.size = att.size }
+                } catch {
+                    updateUpload(item.id) { $0.uploading = false; $0.error = error.localizedDescription }
+                }
+            }
+        }
+    }
+
+    private func attachData(name: String, data: Data) {
+        guard let pid = uploadProjectID else {
+            error = "当前会话目录尚未关联为项目，请先在右侧项目列表中关联该项目文件夹后再添加附件。"
+            return
+        }
+        error = nil
+        let preview = CodingAttachmentHelper.isImageFileName(name) ? NSImage(data: data) : nil
+        let item = PendingCodingUpload(name: name, size: data.count, previewImage: preview)
+        uploads.append(item)
+        Task {
+            do {
+                let att = try await chat.uploadProjectData(projectID: pid, name: name, data: data)
+                updateUpload(item.id) { $0.uploading = false; $0.attachment = att; $0.size = att.size }
+            } catch {
+                updateUpload(item.id) { $0.uploading = false; $0.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func updateUpload(_ id: UUID, _ mutate: (inout PendingCodingUpload) -> Void) {
+        guard let idx = uploads.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&uploads[idx])
+    }
+
+    private func acceptDrop(_ providers: [NSItemProvider]) {
+        for p in providers where p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url: URL? = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                if let url {
+                    Task { @MainActor in attachFiles([url]) }
+                }
+            }
+        }
+    }
+
+    private func downloadCodingFile(_ relPath: String) {
+        let displayName = CodingAttachmentHelper.cleanUploadedDisplayName(relPath)
+        Task {
+            do {
+                let data = try await chat.readProjectFile(
+                    projectID: uploadProjectID ?? chat.projectID,
+                    root: uploadProjectID == nil ? (chat.cwd.isEmpty ? nil : chat.cwd) : nil,
+                    path: relPath
+                )
+                let panel = NSSavePanel()
+                panel.nameFieldStringValue = displayName
+                if panel.runModal() == .OK, let dest = panel.url {
+                    try data.write(to: dest, options: .atomic)
+                }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     private func send(text overrideText: String?, behavior: String? = nil) {
+        guard !sending, !uploadingAny else { return }
         let raw = (overrideText ?? chat.draft).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty, !sending else { return }
-        let keep = chat.draft
-        if overrideText == nil { chat.draft = "" }
+        let atts = overrideText == nil ? readyAttachments : []
+        guard !raw.isEmpty || !atts.isEmpty else { return }
+
+        let attPrefix = atts.isEmpty ? "" : atts.map { "@\($0.path)" }.joined(separator: " ") + (raw.isEmpty ? "" : "\n")
+        let fullText = (attPrefix + raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fullText.isEmpty else { return }
+
+        let keepDraft = chat.draft
+        let keepUploads = uploads
+        if overrideText == nil {
+            chat.draft = ""
+            uploads = []
+        }
+        showCommands = false
         sending = true
         error = nil
         Task {
             do {
-                try await chat.send(raw, behavior: behavior)
+                try await chat.send(fullText, behavior: behavior)
             } catch {
-                if overrideText == nil { chat.draft = keep }
+                if overrideText == nil {
+                    chat.draft = keepDraft
+                    uploads = keepUploads
+                }
                 self.error = error.localizedDescription
             }
             sending = false
@@ -669,90 +980,203 @@ private struct CodingChatCanvas: View {
     }
 }
 
-// MARK: - 无气泡消息渲染（左侧青蛙绿竖条指令块 + 全宽平坦 Markdown）
+// MARK: - Coding 消息渲染（对齐 Windows：用户右对齐气泡 + CLI 无边框富文本 Markdown）
 
 @MainActor
 private struct CodingTurnBlock: View {
     let message: AgyMessage
-    let showDivider: Bool
+    let agentID: String
+    let agentLabel: String
+    let chat: AgyChatSession
+    let uploadProjectID: String?
+    let onDownload: (String) -> Void
+
+    @State private var copied = false
+
+    private var timeText: String {
+        message.created > 0 ? Fmt.chatListTime(message.created) : ""
+    }
 
     var body: some View {
         if message.role == "user" {
-            VStack(alignment: .leading, spacing: 0) {
-                if showDivider {
-                    Rectangle()
-                        .fill(Theme.line)
-                        .frame(height: 0.5)
-                        .padding(.bottom, 16)
-                }
-                HStack(alignment: .top, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Theme.accent)
-                        .frame(width: 2.5)
-                    Text(">")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Theme.accent)
-                        .padding(.top, 1)
-                    Text(message.text)
-                        .font(.system(size: 14.5, weight: .medium))
-                        .foregroundStyle(Theme.fg)
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { copy(message.text) } label: {
-                        Image(systemName: "doc.on.doc")
+            let split = CodingAttachmentHelper.splitPromptAttachments(message.text)
+            HStack {
+                Spacer(minLength: 80)
+                VStack(alignment: .trailing, spacing: 6) {
+                    if !split.paths.isEmpty {
+                        HStack(spacing: 8) {
+                            ForEach(split.paths, id: \.self) { relPath in
+                                if CodingAttachmentHelper.isImageFileName(relPath) {
+                                    CodingImageThumb(
+                                        chat: chat,
+                                        projectID: uploadProjectID ?? chat.projectID,
+                                        root: uploadProjectID == nil ? (chat.cwd.isEmpty ? nil : chat.cwd) : nil,
+                                        relPath: relPath,
+                                        onDownload: { onDownload(relPath) }
+                                    )
+                                } else {
+                                    Button {
+                                        onDownload(relPath)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "doc.text").font(.system(size: 11.5))
+                                            Text(CodingAttachmentHelper.cleanUploadedDisplayName(relPath))
+                                                .font(.system(size: 12))
+                                                .lineLimit(1)
+                                            Image(systemName: "arrow.down.circle")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(Theme.fg4)
+                                        }
+                                        .foregroundStyle(Theme.fg2)
+                                        .padding(.horizontal, 10)
+                                        .frame(height: 28)
+                                        .background(Theme.s2, in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.6))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("点击保存 \(CodingAttachmentHelper.cleanUploadedDisplayName(relPath))")
+                                }
+                            }
+                        }
                     }
-                    .buttonStyle(IconButtonStyle(size: 22))
-                    .opacity(0.6)
-                    .help("复制指令")
+
+                    if !split.body.isEmpty {
+                        Text(split.body)
+                            .font(.system(size: 14))
+                            .foregroundStyle(Theme.fg)
+                            .lineSpacing(3)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9.5)
+                            .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+
+                    HStack(spacing: 6) {
+                        Button {
+                            copy(message.text)
+                            copied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
+                        } label: {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 10.5))
+                        }
+                        .buttonStyle(IconButtonStyle(size: 20))
+                        .help("复制消息")
+
+                        if !timeText.isEmpty {
+                            Text(timeText)
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(Theme.fg4)
+                        }
+                    }
+                    .padding(.trailing, 4)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 10)
-                .padding(.horizontal, 12)
-                .background(Theme.s2.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
             .rise()
         } else {
-            VStack(alignment: .leading, spacing: 12) {
-                if let t = message.thinking, !t.isEmpty {
-                    ThinkingBlock(text: t, ms: message.thinkingMs)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    AgentIcon(id: agentID, size: 20)
+                    Text(agentLabel)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.fg2)
+                    if !timeText.isEmpty {
+                        Text(timeText)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(Theme.fg4)
+                    }
                 }
-                if !message.tools.isEmpty {
-                    MacToolTimeline(tools: message.tools)
-                }
-                if !message.text.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        MarkdownView(text: message.text, fontSize: 14.5)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        HStack(spacing: 4) {
-                            Button { copy(message.text) } label: {
-                                Label("复制", systemImage: "doc.on.doc")
-                                    .font(.system(size: 11))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    if let t = message.thinking, !t.isEmpty {
+                        ThinkingBlock(text: t, ms: message.thinkingMs)
+                    }
+                    if !message.tools.isEmpty {
+                        MacToolTimeline(tools: message.tools)
+                    }
+                    if !message.text.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            MarkdownView(text: message.text, fontSize: 14.5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack(spacing: 4) {
+                                Button {
+                                    copy(message.text)
+                                    copied = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
+                                } label: {
+                                    Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+                                        .font(.system(size: 11))
+                                }
+                                .buttonStyle(PillButtonStyle(kind: .quiet, compact: true))
                             }
-                            .buttonStyle(PillButtonStyle(kind: .quiet, compact: true))
+                            .opacity(0.65)
                         }
-                        .opacity(0.65)
+                    }
+                    if let err = message.error, !err.isEmpty {
+                        HStack(alignment: .top, spacing: 8) {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(Theme.danger)
+                                .frame(width: 2.5)
+                            Text(err)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Theme.danger)
+                                .textSelection(.enabled)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
-                if let err = message.error, !err.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Theme.danger)
-                            .frame(width: 2.5)
-                        Text(err)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Theme.danger)
-                            .textSelection(.enabled)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
+                .padding(.leading, 27)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .rise()
+        }
+    }
+}
+
+@MainActor
+private struct CodingImageThumb: View {
+    let chat: AgyChatSession
+    let projectID: String?
+    let root: String?
+    let relPath: String
+    let onDownload: () -> Void
+
+    @State private var image: NSImage?
+
+    var body: some View {
+        Button(action: onDownload) {
+            Group {
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 140, height: 100)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: "photo")
+                        Text(CodingAttachmentHelper.cleanUploadedDisplayName(relPath)).lineLimit(1)
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.fg3)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(Theme.s2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.6))
+        }
+        .buttonStyle(.plain)
+        .help("点击保存 \(CodingAttachmentHelper.cleanUploadedDisplayName(relPath))")
+        .task(id: relPath) {
+            if let data = try? await chat.readProjectFile(projectID: projectID, root: root, path: relPath),
+               let img = NSImage(data: data) {
+                image = img
+            }
         }
     }
 }

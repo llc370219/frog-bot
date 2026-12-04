@@ -18,6 +18,7 @@ final class BotSession {
     var approvals: [String: Approval] = [:]
     var scheduleRevision = 0
     var knowledgeRevision = 0
+    var memoRevision = 0
 
     // 聊天层这一轮（流式，临时）
     var streaming = ""
@@ -248,6 +249,7 @@ final class BotSession {
             busy = d["busy"].bool
             scheduleRevision += 1
             knowledgeRevision += 1
+            memoRevision += 1
 
         case "message":
             let role = d["role"].str
@@ -371,6 +373,9 @@ final class BotSession {
 
         case "knowledge.changed":
             knowledgeRevision += 1
+
+        case "memo.changed":
+            memoRevision += 1
 
         default:
             break

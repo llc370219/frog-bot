@@ -57,11 +57,53 @@ struct HostWorkspaceSnapshot: Codable {
     var agySessions: [AgySessionSummary]
     var botSchedules: [AggregatedSchedule]
     var personalEvents: [PersonalCalendarEvent]
+    var memos: [Memo]
     var workspaceConfigs: [String: BotWorkspaceConfig]
     var usageItems: [UsageSummaryItem]
     var fileTrees: [String: [AgyFileEntry]]
     var pendingOutbox: [PendingSyncMutation]
     var savedAt: Date
+
+    init(
+        agyStatus: AgyStatus?,
+        agyProjects: [AgyProject],
+        agySessions: [AgySessionSummary],
+        botSchedules: [AggregatedSchedule],
+        personalEvents: [PersonalCalendarEvent],
+        memos: [Memo] = [],
+        workspaceConfigs: [String: BotWorkspaceConfig],
+        usageItems: [UsageSummaryItem],
+        fileTrees: [String: [AgyFileEntry]],
+        pendingOutbox: [PendingSyncMutation],
+        savedAt: Date
+    ) {
+        self.agyStatus = agyStatus
+        self.agyProjects = agyProjects
+        self.agySessions = agySessions
+        self.botSchedules = botSchedules
+        self.personalEvents = personalEvents
+        self.memos = memos
+        self.workspaceConfigs = workspaceConfigs
+        self.usageItems = usageItems
+        self.fileTrees = fileTrees
+        self.pendingOutbox = pendingOutbox
+        self.savedAt = savedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agyStatus = try? c.decodeIfPresent(AgyStatus.self, forKey: .agyStatus)
+        agyProjects = (try? c.decodeIfPresent([AgyProject].self, forKey: .agyProjects)) ?? []
+        agySessions = (try? c.decodeIfPresent([AgySessionSummary].self, forKey: .agySessions)) ?? []
+        botSchedules = (try? c.decodeIfPresent([AggregatedSchedule].self, forKey: .botSchedules)) ?? []
+        personalEvents = (try? c.decodeIfPresent([PersonalCalendarEvent].self, forKey: .personalEvents)) ?? []
+        memos = (try? c.decodeIfPresent([Memo].self, forKey: .memos)) ?? []
+        workspaceConfigs = (try? c.decodeIfPresent([String: BotWorkspaceConfig].self, forKey: .workspaceConfigs)) ?? [:]
+        usageItems = (try? c.decodeIfPresent([UsageSummaryItem].self, forKey: .usageItems)) ?? []
+        fileTrees = (try? c.decodeIfPresent([String: [AgyFileEntry]].self, forKey: .fileTrees)) ?? [:]
+        pendingOutbox = (try? c.decodeIfPresent([PendingSyncMutation].self, forKey: .pendingOutbox)) ?? []
+        savedAt = (try? c.decodeIfPresent(Date.self, forKey: .savedAt)) ?? .distantPast
+    }
 
     static let empty = HostWorkspaceSnapshot(
         agyStatus: nil,
@@ -69,6 +111,7 @@ struct HostWorkspaceSnapshot: Codable {
         agySessions: [],
         botSchedules: [],
         personalEvents: [],
+        memos: [],
         workspaceConfigs: [:],
         usageItems: [],
         fileTrees: [:],
@@ -88,6 +131,7 @@ enum SyncConflictResolver {
             || a.start_minute != b.start_minute
             || a.duration_minutes != b.duration_minutes
             || a.repeat_rule != b.repeat_rule
+            || (a.color ?? "blue") != (b.color ?? "blue")
             || (a.note ?? "") != (b.note ?? "")
             || (a.completed ?? false) != (b.completed ?? false)
     }

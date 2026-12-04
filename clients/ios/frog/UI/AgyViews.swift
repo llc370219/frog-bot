@@ -609,6 +609,42 @@ struct CodingTabFeed: View {
                     .accessibilityLabel(groupByBranch ? "合并所有分支对话" : "按 Git 分支展开二级目录")
                 }
 
+                if !project.path.isEmpty {
+                    Menu {
+                        Button {
+                            Haptics.tap()
+                            path.append(.projectDetail(server: server.id, projectID: project.id))
+                        } label: {
+                            Label("项目详情（文件树 / Bot 关联）", systemImage: "folder")
+                        }
+                        Button {
+                            Haptics.tap()
+                            onRequestNewSession(project.id.hasPrefix("cwd:") ? nil : project.id, nil)
+                        } label: {
+                            Label("在此项目新建对话", systemImage: "plus.message")
+                        }
+                        if !project.id.hasPrefix("cwd:") && agy.projects.count > 1 {
+                            Divider()
+                            Button(role: .destructive) {
+                                Task {
+                                    do { try await agy.deleteProject(project, deleteFiles: false) }
+                                    catch { actionError = error.localizedDescription }
+                                }
+                            } label: {
+                                Label("从列表移除项目", systemImage: "trash")
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Theme.fg3)
+                            .frame(width: 28, height: 28)
+                            .background(Theme.s2, in: Circle())
+                    }
+                    .buttonStyle(GlassPressStyle())
+                    .accessibilityLabel("项目 \(project.name) 选项")
+                }
+
                 Button {
                     Haptics.tap()
                     onRequestNewSession(project.id.hasPrefix("cwd:") ? nil : project.id, nil)
@@ -624,6 +660,25 @@ struct CodingTabFeed: View {
             }
             .padding(.horizontal, 2)
             .padding(.vertical, 4)
+            .contextMenu {
+                if !project.path.isEmpty {
+                    Button {
+                        path.append(.projectDetail(server: server.id, projectID: project.id))
+                    } label: { Label("项目详情（文件树 / Bot 关联）", systemImage: "folder") }
+                }
+                Button {
+                    onRequestNewSession(project.id.hasPrefix("cwd:") ? nil : project.id, nil)
+                } label: { Label("新建 Coding 对话", systemImage: "plus.message") }
+                if !project.id.hasPrefix("cwd:") && agy.projects.count > 1 {
+                    Divider()
+                    Button(role: .destructive) {
+                        Task {
+                            do { try await agy.deleteProject(project, deleteFiles: false) }
+                            catch { actionError = error.localizedDescription }
+                        }
+                    } label: { Label("从列表移除项目", systemImage: "trash") }
+                }
+            }
 
             if isExpanded {
                 if sessions.isEmpty {

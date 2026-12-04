@@ -1,6 +1,6 @@
 name: Release
 
-# 正式版同时发布服务端与 macOS 原生客户端（iOS 源码通过 Xcode 签名安装）。服务端测试版继续使用带后缀的 v* 标签。
+# 正式版同时发布服务端、macOS 原生客户端（Universal + Sparkle）与 Windows 桌面客户端（便携 EXE + 解压版）；iOS 源码通过 Xcode 签名安装。服务端测试版继续使用带后缀的 v* 标签。
 on:
   push:
     tags:
@@ -57,12 +57,58 @@ jobs:
           path: ${{ runner.temp }}/frog-macos/
           if-no-files-found: error
 
+  windows:
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: clients/windows/package-lock.json
+      - name: 安装依赖并检查构建
+        working-directory: clients/windows
+        run: |
+          npm ci
+          npm run typecheck
+      - name: 打包 Windows 桌面端（便携 EXE + 免解压目录包）
+        working-directory: clients/windows
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx electron-builder --win --config electron-builder.yml "-c.extraMetadata.version=$ver"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $outDir = Join-Path $env:RUNNER_TEMP 'frog-windows'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $exe = Get-ChildItem -Path release -Filter 'frog-*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'Portable exe not found in clients/windows/release' }
+          Copy-Item -Path $exe.FullName -Destination (Join-Path $outDir $exe.Name) -Force
+
+          $stage = Join-Path $env:RUNNER_TEMP 'frog-win-stage'
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'frog') | Out-Null
+          Copy-Item -Path 'release\win-unpacked\*' -Destination (Join-Path $stage 'frog') -Recurse -Force
+          Compress-Archive -Path (Join-Path $stage 'frog') -DestinationPath (Join-Path $outDir "frog-$ver-win-x64.zip") -Force
+          Get-ChildItem $outDir | Format-Table Name,Length -AutoSize
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ runner.temp }}/frog-windows/
+          if-no-files-found: error
+
   publish:
-    needs: [server, mac]
+    needs: [server, mac, windows]
     if: >-
       ${{ !cancelled() && needs.server.result == 'success' &&
-          (needs.mac.result == 'success' ||
-           (contains(github.ref_name, '-') && needs.mac.result == 'skipped')) }}
+          ((needs.mac.result == 'success' && needs.windows.result == 'success') ||
+           (contains(github.ref_name, '-') && needs.mac.result == 'skipped' && needs.windows.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,7 +127,8 @@ jobs:
           case "$tag" in
             *-*) channel=(--prerelease --latest=false) ;;
             *)
-              for file in frog-macos.zip frog-macos-appcast.xml; do
+              ver="${tag#v}"
+              for file in frog-macos.zip frog-macos-appcast.xml "frog-${ver}-win-x64.exe" "frog-${ver}-win-x64.zip"; do
                 test -s "out/$file"
               done
               ;;

@@ -460,6 +460,13 @@ struct Schedule: Codable, Hashable, Identifiable {
     var hour: Int?
     var minute: Int?
     var weekdays: [Int]?
+    var month_days: [Int]?
+    var interval_minutes: Int?
+    var window_start: String?
+    var window_end: String?
+    var cron_expr: String?
+    var overlap: String?
+    var summary: String?
     var next_run_local: String?
     var last_run_local: String?
     var last_status: String?
@@ -479,6 +486,13 @@ struct AggregatedSchedule: Codable, Hashable, Identifiable {
     var hour: Int?
     var minute: Int?
     var weekdays: [Int]?
+    var month_days: [Int]?
+    var interval_minutes: Int?
+    var window_start: String?
+    var window_end: String?
+    var cron_expr: String?
+    var overlap: String?
+    var summary: String?
     var next_run_local: String?
     var last_run_local: String?
     var last_status: String?
@@ -488,12 +502,18 @@ struct AggregatedSchedule: Codable, Hashable, Identifiable {
 struct ScheduleDraftPayload: Encodable {
     var title: String
     var prompt: String
-    var kind: String // once | daily | weekly
+    var kind: String // once | daily | weekly | monthly | interval | cron
     var timezone: String = TimeZone.current.identifier
     var at_local: String?
-    var hour: Int
-    var minute: Int
+    var hour: Int?
+    var minute: Int?
     var weekdays: [Int]?
+    var month_days: [Int]?
+    var interval_minutes: Int?
+    var window_start: String?
+    var window_end: String?
+    var cron_expr: String?
+    var overlap: String? // skip | queue
     var enabled: Bool = true
 }
 
@@ -505,9 +525,62 @@ struct PersonalCalendarEvent: Codable, Hashable, Identifiable {
     var start_minute: Int
     var duration_minutes: Int
     var repeat_rule: String // once | daily | weekdays | weekly
+    var color: String? // blue | green | amber | purple | rose | gray
     var note: String?
     var completed: Bool?
     var updated_at: String?
+}
+
+/// 宿主机全局备忘录：所有 Bot 可主动读取；access 控制 AI 是否能修改。
+enum MemoAccess: String, Codable, Hashable, CaseIterable {
+    case read = "read"
+    case readwrite = "readwrite"
+
+    var label: String { self == .readwrite ? "读写" : "只读" }
+    var fullLabel: String { self == .readwrite ? "AI 可读写" : "AI 只读" }
+}
+
+struct Memo: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var content: String
+    var access: String // read | readwrite
+    var pinned: Bool?
+    var updated_by: String?
+    var created_at: String?
+    var updated_at: String?
+
+    var accessLevel: MemoAccess {
+        access.lowercased() == "readwrite" ? .readwrite : .read
+    }
+
+    var isPinned: Bool { pinned ?? false }
+
+    var isBotUpdated: Bool {
+        let by = (updated_by ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return !by.isEmpty && by != "user"
+    }
+
+    var previewText: String {
+        let lines = content
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if lines.count > 1 {
+            let stripped = lines[0].drop(while: { "#-* ".contains($0) })
+            if String(stripped) == title {
+                return lines[1]
+            }
+        }
+        return lines.first ?? ""
+    }
+}
+
+struct MemoDraft: Encodable {
+    var title: String
+    var content: String
+    var access: String
+    var pinned: Bool
 }
 
 struct BotAgentBinding: Codable, Hashable, Identifiable {
@@ -828,4 +901,111 @@ struct KnowledgeDraftPayload: Encodable {
     var category: String
     var tags: [String]
     var summary: String
+}
+
+// MARK: - 客户端与服务端版本兼容检测（对齐 Windows / macOS）
+
+enum ServerCompatStatus: Equatable {
+    case compatible
+    case dev
+    case partial
+    case outdated
+    case unknown
+}
+
+struct ServerCompatResult: Equatable {
+    let status: ServerCompatStatus
+    let label: String
+    let detail: String
+}
+
+enum VersionCompat {
+    static let minServerVersion = "v0.1.14"
+    static let recommendedServerVersion = "v0.1.15"
+    static let compatibleServerLabel = "推荐 \(recommendedServerVersion)+（基础兼容 \(minServerVersion)+）"
+    static let compatibleServerNote = "基础对话与编码兼容 v0.1.14+；6 模式定时任务、AI 个人日程管理与全局备忘录需服务端 v0.1.15+"
+
+    struct ParsedSemver: Equatable {
+        let major: Int
+        let minor: Int
+        let patch: Int
+        let pre: String
+    }
+
+    static func parseSemver(_ raw: String) -> ParsedSemver? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("clients-") { s.removeFirst("clients-".count) }
+        if s.hasPrefix("v") || s.hasPrefix("V") { s.removeFirst() }
+        if let plusIdx = s.firstIndex(of: "+") { s = String(s[..<plusIdx]) }
+        let mainAndPre = s.split(separator: "-", maxSplits: 1).map(String.init)
+        let nums = mainAndPre[0].split(separator: ".").compactMap { Int($0) }
+        guard nums.count == 3 else { return nil }
+        return ParsedSemver(
+            major: nums[0],
+            minor: nums[1],
+            patch: nums[2],
+            pre: mainAndPre.count > 1 ? mainAndPre[1] : ""
+        )
+    }
+
+    static func compareSemver(_ aRaw: String, _ bRaw: String) -> Int? {
+        guard let a = parseSemver(aRaw), let b = parseSemver(bRaw) else { return nil }
+        if a.major != b.major { return a.major > b.major ? 1 : -1 }
+        if a.minor != b.minor { return a.minor > b.minor ? 1 : -1 }
+        if a.patch != b.patch { return a.patch > b.patch ? 1 : -1 }
+        if a.pre == b.pre { return 0 }
+        if a.pre.isEmpty && !b.pre.isEmpty { return 1 }
+        if !a.pre.isEmpty && b.pre.isEmpty { return -1 }
+        let pa = a.pre.split(separator: ".").map(String.init)
+        let pb = b.pre.split(separator: ".").map(String.init)
+        let n = max(pa.count, pb.count)
+        for i in 0..<n {
+            if i >= pa.count { return -1 }
+            if i >= pb.count { return 1 }
+            if pa[i] == pb[i] { continue }
+            if let na = Int(pa[i]), let nb = Int(pb[i]) {
+                return na > nb ? 1 : -1
+            }
+            return pa[i] > pb[i] ? 1 : -1
+        }
+        return 0
+    }
+
+    static func evaluateServerCompatibility(_ serverVersion: String?) -> ServerCompatResult {
+        let raw = (serverVersion ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty {
+            return ServerCompatResult(
+                status: .unknown,
+                label: "未检测到版本",
+                detail: "当前客户端适配服务端 \(recommendedServerVersion)+（基础兼容 \(minServerVersion)+）"
+            )
+        }
+        let lower = raw.lowercased()
+        if raw == "开发版" || lower.contains("dev") || raw.range(of: #"-0\.\d{14}-[0-9a-f]+"#, options: .regularExpression) != nil {
+            return ServerCompatResult(
+                status: .dev,
+                label: "开发版已适配",
+                detail: "推荐搭配服务端 \(recommendedServerVersion)+"
+            )
+        }
+        if let cmpRec = compareSemver(raw, recommendedServerVersion), cmpRec >= 0 {
+            return ServerCompatResult(
+                status: .compatible,
+                label: "版本已适配",
+                detail: "已满足完整功能要求（推荐 \(recommendedServerVersion)+）"
+            )
+        }
+        if let cmpMin = compareSemver(raw, minServerVersion), cmpMin >= 0 {
+            return ServerCompatResult(
+                status: .partial,
+                label: "建议升级服务端",
+                detail: "基础兼容，但 6 模式定时任务 / AI 日程 / 全局备忘录需升级至 \(recommendedServerVersion)+"
+            )
+        }
+        return ServerCompatResult(
+            status: .outdated,
+            label: "服务端版本过旧",
+            detail: "最低要求 \(minServerVersion)，推荐升级至 \(recommendedServerVersion)+"
+        )
+    }
 }

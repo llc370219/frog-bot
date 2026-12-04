@@ -393,7 +393,7 @@ struct RootView: View {
     }
 }
 
-// MARK: - 右侧检查栏容器（Coding 模式全高展示文件树与项目；Bot 模式上半区为日程 / 连接器，下半区常驻目标与规划）
+// MARK: - 右侧检查栏容器（Coding 模式全高展示文件树与项目；Bot 模式上半区为日程 / 定时 / 连接 / 资料，下半区常驻 AI 备忘录）
 
 @MainActor
 private struct RightInspectorColumn: View {
@@ -418,7 +418,7 @@ private struct RightInspectorColumn: View {
 
                         HorizontalSplitHandle(ratio: $goalsRatio, totalHeight: totalH)
 
-                        RightBotGoalsPanel()
+                        RightMemoPanel(server: model.activeServer)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
                     }
@@ -557,20 +557,25 @@ struct FirstRunView: View {
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(Theme.fg)
                     .padding(.top, 20)
-                Text("双核个人 AI 工作台：Bot 模式对话派任务，Coding 模式无气泡沉浸写代码。\n本机运行的 Frog Bot 会自动识别，也可通过 froge2ee:// 连接码安全接入远端主机。")
+                Text("连接你的本机或远程 Frog 宿主机，使用多 Bot 协同对话、Coding 工作台、个人日程与 AI 备忘录。")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.fg3)
                     .multilineTextAlignment(.center)
                     .lineSpacing(3)
                     .padding(.top, 8)
+                Text("客户端 v\(ClientReleaseChecker.shared.currentVersion) · 适配服务端：\(VersionCompat.compatibleServerLabel)")
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(Theme.fg4)
+                    .padding(.top, 6)
 
                 if let local = model.detectedLocal {
+                    let localCompat = VersionCompat.evaluateServerCompatibility(local.version.isEmpty ? nil : local.version)
                     HStack(spacing: 12) {
                         Circle().fill(Theme.statusOnline).frame(width: 8, height: 8)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("发现本机 Frog Bot（\(local.url)）")
                                 .font(.system(size: 13, weight: .semibold))
-                            Text(local.authRequired ? "需要管理员密码登录" : "本机免密直连")
+                            Text("\(local.version.isEmpty ? (local.authRequired ? "需要管理员密码登录" : "本机免密直连") : "\(local.version) · \(localCompat.label)")")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Theme.fg3)
                         }

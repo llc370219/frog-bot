@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// 顶部主导航栏选项卡（顺序固定：Bot / Coding / 日程 / 项目）
+/// 顶部主导航栏选项卡（顺序固定：Bot / Coding / 日程 / 备忘录）
 enum HomeTab: String, CaseIterable, Hashable, Identifiable {
     case bot
     case coding
     case schedule
-    case projects
+    case memos
 
     var id: String { rawValue }
 
@@ -14,7 +14,7 @@ enum HomeTab: String, CaseIterable, Hashable, Identifiable {
         case .bot: return "Bot"
         case .coding: return "Coding"
         case .schedule: return "日程"
-        case .projects: return "项目"
+        case .memos: return "备忘录"
         }
     }
 
@@ -23,7 +23,7 @@ enum HomeTab: String, CaseIterable, Hashable, Identifiable {
         case .bot: return selected ? "message.fill" : "message"
         case .coding: return "chevron.left.forwardslash.chevron.right"
         case .schedule: return "calendar"
-        case .projects: return selected ? "folder.fill" : "folder"
+        case .memos: return "note.text"
         }
     }
 }
@@ -35,7 +35,7 @@ enum BotListFilter: String, CaseIterable, Hashable {
     case active = "运行中"
 }
 
-/// 首页：顶部设置圆钮 + 展开式胶囊导航菜单（Bot / Coding / 日程 / 项目），
+/// 首页：顶部设置圆钮 + 展开式胶囊导航菜单（Bot / Coding / 日程 / 备忘录），
 /// 四个主标签全部直连真实后端接口。
 struct HomeView: View {
     @Environment(AppModel.self) private var model
@@ -52,15 +52,19 @@ struct HomeView: View {
     @State private var filter: BotListFilter = .all
     @State private var codingAgentFilter: String? = nil
     @State private var codingStatusFilter: CodingStatusFilter = .all
-    @State private var projectFilter: ProjectListFilter = .all
-    @State private var scheduleSourceFilter: ScheduleSourceFilter = .all
+    @State private var memoFilter: MemoListFilter = .all
+    @State private var scheduleSection: ScheduleTabSection = .personal
+    @State private var scheduleBotFilter: String? = nil
     @State private var scheduleDisplayMode: ScheduleDisplayMode = .agenda
     @State private var scheduleSelectedDate = Date()
     @State private var scheduleSearchText = ""
     @State private var showingScheduleSearch = false
-    @State private var editingOccurrence: ScheduleOccurrence? = nil
-    @State private var showingNewSchedule = false
-    @State private var newScheduleDate = Date()
+    @State private var editingPersonalEvent: PersonalCalendarEvent? = nil
+    @State private var showingNewPersonalEvent = false
+    @State private var newPersonalDate = Date()
+    @State private var newPersonalHour: Int? = nil
+    @State private var editingBotSchedule: AggregatedSchedule? = nil
+    @State private var showingNewBotSchedule = false
 
     @State private var pinnedExpanded = true
     @State private var recentExpanded = true
@@ -85,6 +89,18 @@ struct HomeView: View {
         var set = pinnedKeys
         if set.contains(key) { set.remove(key) } else { set.insert(key) }
         pinnedKeysRaw = set.sorted().joined(separator: "\n")
+    }
+
+    private func serverMemoRevision(for server: ServerEntry) -> Int {
+        model.sessions(of: server).reduce(0) { $0 + $1.memoRevision }
+    }
+
+    private func serverScheduleRevision(for server: ServerEntry) -> Int {
+        model.sessions(of: server).reduce(0) { $0 + $1.scheduleRevision }
+    }
+
+    private func anyBotBusy(for server: ServerEntry) -> Bool {
+        model.sessions(of: server).contains(where: \.busy)
     }
 
     var body: some View {
@@ -117,28 +133,39 @@ struct HomeView: View {
                             ScheduleTabView(
                                 server: server,
                                 workspace: workspace,
-                                sourceFilter: $scheduleSourceFilter,
+                                section: $scheduleSection,
+                                botFilter: $scheduleBotFilter,
                                 displayMode: $scheduleDisplayMode,
                                 selectedDate: $scheduleSelectedDate,
                                 searchText: $scheduleSearchText,
                                 showingSearch: $showingScheduleSearch,
-                                onEditOccurrence: { occ in
-                                    editingOccurrence = occ
+                                scheduleRevision: serverScheduleRevision(for: server),
+                                anyBotBusy: anyBotBusy(for: server),
+                                onEditPersonalEvent: { ev in
+                                    editingPersonalEvent = ev
                                 },
-                                onCreateForDate: { date in
-                                    newScheduleDate = date
-                                    showingNewSchedule = true
+                                onCreatePersonalEvent: { date, hour in
+                                    newPersonalDate = date
+                                    newPersonalHour = hour
+                                    showingNewPersonalEvent = true
+                                },
+                                onEditBotSchedule: { agg in
+                                    editingBotSchedule = agg
+                                },
+                                onCreateBotSchedule: {
+                                    showingNewBotSchedule = true
                                 }
                             )
-                        case .projects:
-                            ProjectsTabFeed(
+                        case .memos:
+                            MemosTabFeed(
                                 server: server,
                                 workspace: workspace,
                                 searchText: searchText,
-                                filter: projectFilter,
+                                filter: memoFilter,
+                                memoRevision: serverMemoRevision(for: server),
                                 path: $path,
-                                onRequestAddProject: {
-                                    showingNewProjectSheet = true
+                                onCreateMemo: {
+                                    path.append(.memoEditor(server: server.id, memoID: nil))
                                 }
                             )
                         }
@@ -174,7 +201,7 @@ struct HomeView: View {
                             groupedByPinned: $groupedByPinned,
                             codingAgentFilter: $codingAgentFilter,
                             codingStatusFilter: $codingStatusFilter,
-                            projectFilter: $projectFilter,
+                            memoFilter: $memoFilter,
                             showSSH: developerMode && sshEnabled,
                             onDismiss: {
                                 withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
@@ -199,15 +226,22 @@ struct HomeView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if activeServer != nil {
+            if let server = activeServer {
                 if activeTab == .schedule {
                     ScheduleBottomBar(
-                        sourceFilter: $scheduleSourceFilter,
-                        displayMode: $scheduleDisplayMode
-                    ) {
-                        newScheduleDate = scheduleSelectedDate
-                        showingNewSchedule = true
-                    }
+                        section: $scheduleSection,
+                        botFilter: $scheduleBotFilter,
+                        displayMode: $scheduleDisplayMode,
+                        localBots: model.workspace(for: server).localBots,
+                        onCreatePersonal: {
+                            newPersonalDate = scheduleSelectedDate
+                            newPersonalHour = nil
+                            showingNewPersonalEvent = true
+                        },
+                        onCreateAutomation: {
+                            showingNewBotSchedule = true
+                        }
+                    )
                 } else {
                     bottomFloatingBar
                 }
@@ -248,26 +282,43 @@ struct HomeView: View {
                 }
             }
         }
-        .sheet(isPresented: $showingNewSchedule) {
+        .sheet(isPresented: $showingNewPersonalEvent) {
             if let server = activeServer {
-                ScheduleEditorSheet(
+                PersonalEventEditorSheet(
                     workspace: model.workspace(for: server),
                     existing: nil,
-                    defaultDate: newScheduleDate
+                    defaultDate: newPersonalDate,
+                    defaultHour: newPersonalHour
                 )
             }
         }
-        .sheet(item: $editingOccurrence) { occ in
+        .sheet(item: $editingPersonalEvent) { ev in
             if let server = activeServer {
-                ScheduleEditorSheet(
+                PersonalEventEditorSheet(
                     workspace: model.workspace(for: server),
-                    existing: occ
+                    existing: ev
+                )
+            }
+        }
+        .sheet(isPresented: $showingNewBotSchedule) {
+            if let server = activeServer {
+                BotAutomationEditorSheet(
+                    backend: .workspace(model.workspace(for: server), defaultBotID: scheduleBotFilter),
+                    existing: nil
+                )
+            }
+        }
+        .sheet(item: $editingBotSchedule) { agg in
+            if let server = activeServer {
+                BotAutomationEditorSheet(
+                    backend: .workspace(model.workspace(for: server), defaultBotID: agg.bot_id),
+                    existing: BotAutomationEditable(from: agg)
                 )
             }
         }
     }
 
-    // MARK: - 顶部菜单栏（左上设置 + Bot / Coding / 日程 / 项目）
+    // MARK: - 顶部菜单栏（左上设置 + Bot / Coding / 日程 / 备忘录）
 
     private var topNavigationBar: some View {
         HStack(spacing: 8) {
@@ -628,7 +679,7 @@ struct HomeView: View {
         let hasActiveFilter: Bool = {
             switch activeTab {
             case .coding: return codingAgentFilter != nil || codingStatusFilter != .all
-            case .projects: return projectFilter != .all
+            case .memos: return memoFilter != .all
             default: return filter != .all
             }
         }()
@@ -672,7 +723,7 @@ struct HomeView: View {
                 prompt: Text(
                     activeTab == .coding
                         ? "搜索项目、Agent 或对话"
-                        : activeTab == .projects ? "搜索项目名称或路径" : "搜索"
+                        : activeTab == .memos ? "搜索备忘录标题或内容" : "搜索"
                 ).foregroundStyle(Theme.fg3)
             )
             .font(.system(size: 16))
@@ -700,11 +751,13 @@ struct HomeView: View {
 
     private var addButton: some View {
         Menu {
-            if activeTab == .projects {
-                Button {
-                    Haptics.tap()
-                    showingNewProjectSheet = true
-                } label: { Label("关联项目文件夹", systemImage: "folder.badge.plus") }
+            if activeTab == .memos {
+                if let server = activeServer {
+                    Button {
+                        Haptics.tap()
+                        path.append(.memoEditor(server: server.id, memoID: nil))
+                    } label: { Label("新建备忘录", systemImage: "square.and.pencil") }
+                }
             } else if activeTab == .coding {
                 Button {
                     Haptics.tap()
@@ -743,8 +796,8 @@ struct HomeView: View {
                 .overlay(Circle().strokeBorder(Theme.glassStrokeTop, lineWidth: 0.75))
         } primaryAction: {
             Haptics.tap()
-            if activeTab == .projects {
-                showingNewProjectSheet = true
+            if activeTab == .memos, let server = activeServer {
+                path.append(.memoEditor(server: server.id, memoID: nil))
             } else if activeTab == .coding {
                 newCodingProjectID = nil
                 newCodingAgentID = nil
@@ -755,7 +808,7 @@ struct HomeView: View {
                 model.sheet = .addServer
             }
         }
-        .accessibilityLabel("新建")
+        .accessibilityLabel(activeTab == .memos ? "新建备忘录" : "新建")
     }
 }
 
@@ -954,7 +1007,7 @@ private struct HomeFloatingOptionsMenu: View {
     @Binding var groupedByPinned: Bool
     @Binding var codingAgentFilter: String?
     @Binding var codingStatusFilter: CodingStatusFilter
-    @Binding var projectFilter: ProjectListFilter
+    @Binding var memoFilter: MemoListFilter
     let showSSH: Bool
     let onDismiss: () -> Void
     let onOpenSSH: () -> Void
@@ -1049,14 +1102,14 @@ private struct HomeFloatingOptionsMenu: View {
     @ViewBuilder
     private var filterMenuSections: some View {
         switch activeTab {
-        case .projects:
-            sectionHeader("筛选项目")
-            ForEach(Array(ProjectListFilter.allCases.enumerated()), id: \.element) { idx, pf in
-                menuCheckRow(title: pf.rawValue, selected: projectFilter == pf) {
-                    withAnimation(.snappy(duration: 0.2)) { projectFilter = pf }
+        case .memos:
+            sectionHeader("筛选备忘录")
+            ForEach(Array(MemoListFilter.allCases.enumerated()), id: \.element) { idx, mf in
+                menuCheckRow(title: mf.rawValue, selected: memoFilter == mf) {
+                    withAnimation(.snappy(duration: 0.2)) { memoFilter = mf }
                     onDismiss()
                 }
-                if idx < ProjectListFilter.allCases.count - 1 { rowHairline }
+                if idx < MemoListFilter.allCases.count - 1 { rowHairline }
             }
 
         case .coding:

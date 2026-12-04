@@ -12,11 +12,13 @@ final class MacHostWorkspaceStore {
 
     var botSchedules: [AggregatedSchedule] = []
     var personalEvents: [PersonalCalendarEvent] = []
+    var memos: [Memo] = []
     var workspaceConfigs: [String: BotWorkspaceConfig] = [:]
     var usageItems: [UsageSummaryItem] = []
     var fileTrees: [String: [AgyFileEntry]] = [:]
 
     var loadingSchedules = false
+    var loadingMemos = false
     var loadingUsage = false
     var lastError: String?
 
@@ -41,7 +43,8 @@ final class MacHostWorkspaceStore {
         async let b: Void = refreshSchedules()
         async let c: Void = refreshWorkspaceConfigs()
         async let d: Void = refreshUsage()
-        _ = await (a, b, c, d)
+        async let e: Void = refreshMemos()
+        _ = await (a, b, c, d, e)
     }
 
     func refreshWorkspace() async {
@@ -199,6 +202,13 @@ final class MacHostWorkspaceStore {
                             hour: s.hour,
                             minute: s.minute,
                             weekdays: s.weekdays,
+                            month_days: s.month_days,
+                            interval_minutes: s.interval_minutes,
+                            window_start: s.window_start,
+                            window_end: s.window_end,
+                            cron_expr: s.cron_expr,
+                            overlap: s.overlap,
+                            summary: s.summary,
                             next_run_local: s.next_run_local,
                             last_run_local: s.last_run_local,
                             last_status: s.last_status,
@@ -295,5 +305,64 @@ final class MacHostWorkspaceStore {
         let encID = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         try await client.post("/api/calendar/events/\(encID)", method: "DELETE")
         personalEvents.removeAll { $0.id == id }
+    }
+
+    // MARK: - 宿主机全局备忘录（AI 可读 / 可选可写）
+
+    static func sortMemos(_ list: [Memo]) -> [Memo] {
+        list.sorted { a, b in
+            if a.isPinned != b.isPinned { return a.isPinned }
+            return (a.updated_at ?? "") > (b.updated_at ?? "")
+        }
+    }
+
+    func refreshMemos() async {
+        guard server.isOnline else { return }
+        loadingMemos = true
+        defer { loadingMemos = false }
+        do {
+            let list: [Memo] = try await client.get("/api/memos")
+            let sorted = Self.sortMemos(list)
+            if memos != sorted {
+                memos = sorted
+            }
+        } catch let e as APIError where e.status == 404 {
+            memos = []
+        } catch where error.isCancellation {
+            return
+        } catch {
+            // 保留现有列表，避免短暂抖动清空界面
+        }
+    }
+
+    func upsertMemoLocal(_ memo: Memo) {
+        var next = memos
+        if let idx = next.firstIndex(where: { $0.id == memo.id }) {
+            next[idx] = memo
+        } else {
+            next.insert(memo, at: 0)
+        }
+        memos = Self.sortMemos(next)
+    }
+
+    @discardableResult
+    func createMemo(_ draft: MemoDraft) async throws -> Memo {
+        let created: Memo = try await client.send("POST", "/api/memos", body: draft)
+        upsertMemoLocal(created)
+        return created
+    }
+
+    @discardableResult
+    func updateMemo(id: String, draft: MemoDraft) async throws -> Memo {
+        let encID = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let updated: Memo = try await client.send("PUT", "/api/memos/\(encID)", body: draft)
+        upsertMemoLocal(updated)
+        return updated
+    }
+
+    func deleteMemo(id: String) async throws {
+        let encID = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        try await client.post("/api/memos/\(encID)", method: "DELETE")
+        memos.removeAll { $0.id == id }
     }
 }

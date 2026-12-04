@@ -283,11 +283,18 @@ private struct GeneralPane: View {
                 FallbackClientUpdateRow()
 #endif
                 RowDivider()
-                FormRow(title: "适配服务端版本") {
-                    Text("v0.1.14+（推荐 v0.1.15-beta.1+）")
-                        .font(.system(size: 12.5))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.fg3)
+                VStack(alignment: .leading, spacing: 3) {
+                    FormRow(title: "适配服务端版本") {
+                        Text(VersionCompat.compatibleServerLabel)
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.fg2)
+                    }
+                    Text(VersionCompat.compatibleServerNote)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.fg4)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
                 }
             }
             .padding(.top, 16)
@@ -550,10 +557,37 @@ private struct ServerPane: View {
                     }
                 }
                 RowDivider()
-                FormRow(title: "当前版本") {
-                    Text(currentServerVersionText)
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.fg3)
+                VStack(alignment: .leading, spacing: 3) {
+                    let compat = VersionCompat.evaluateServerCompatibility(currentServerVersionRaw)
+                    let compatTint: Color = {
+                        switch compat.status {
+                        case .compatible, .dev: return Theme.ok
+                        case .partial: return Theme.warn
+                        case .outdated: return Theme.danger
+                        case .unknown: return Theme.fg3
+                        }
+                    }()
+                    FormRow(title: "当前版本") {
+                        HStack(spacing: 6) {
+                            Text(currentServerVersionText)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.fg2)
+                            if currentServerVersionRaw != nil {
+                                Text(compat.label)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(compatTint)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(Theme.s2, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
+                            }
+                        }
+                    }
+                    Text(currentServerVersionRaw != nil ? compat.detail : "适配服务端：推荐 \(VersionCompat.recommendedServerVersion)+")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.fg4)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
                 }
                 RowDivider()
                 FormRow(title: "目标版本") {
@@ -672,11 +706,15 @@ private struct ServerPane: View {
         }
     }
 
-    private var currentServerVersionText: String {
+    private var currentServerVersionRaw: String? {
         guard let cur = update?.current ?? model.sessions(of: server).first?.info?.version, !cur.isEmpty else {
-            return "—"
+            return nil
         }
         return cur
+    }
+
+    private var currentServerVersionText: String {
+        currentServerVersionRaw ?? "—"
     }
 
     private var upgradeActionTitle: String {

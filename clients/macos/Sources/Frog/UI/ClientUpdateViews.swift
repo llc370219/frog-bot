@@ -31,10 +31,16 @@ final class ClientReleaseChecker {
         struct GHRelease: Decodable {
             let tag_name: String
             let html_url: String?
+            let draft: Bool?
+            let prerelease: Bool?
         }
 
         do {
-            var req = URLRequest(url: URL(string: "https://api.github.com/repos/llc370219/frog-bot/releases/latest")!)
+            let includeBeta = currentVersion.contains("-")
+            let endpoint = includeBeta
+                ? "https://api.github.com/repos/llc370219/frog-bot/releases?per_page=20"
+                : "https://api.github.com/repos/llc370219/frog-bot/releases/latest"
+            var req = URLRequest(url: URL(string: endpoint)!)
             req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             req.setValue("frog-macos/\(currentVersion)", forHTTPHeaderField: "User-Agent")
             req.timeoutInterval = 12
@@ -43,12 +49,22 @@ final class ClientReleaseChecker {
                 statusText = "检查失败，请稍后重试"
                 return
             }
-            let rel = try JSONDecoder().decode(GHRelease.self, from: data)
-            let latestRaw = rel.tag_name.trimmingCharacters(in: CharacterSet(charactersIn: "vV "))
+            let picked: GHRelease?
+            if includeBeta {
+                let list = try JSONDecoder().decode([GHRelease].self, from: data)
+                picked = list.first(where: { $0.draft != true && ($0.tag_name.hasPrefix("clients-v") || $0.tag_name.hasPrefix("v")) })
+            } else {
+                picked = try JSONDecoder().decode(GHRelease.self, from: data)
+            }
+            guard let rel = picked else {
+                statusText = "已是最新版本（v\(currentVersion)）"
+                return
+            }
+            let latestTag = rel.tag_name.trimmingCharacters(in: .whitespacesAndNewlines)
             if let u = rel.html_url { releaseURL = URL(string: u) }
-            if Self.isNewer(latestRaw, than: currentVersion) {
+            if VersionCompat.isSemverNewer(current: currentVersion, candidate: latestTag) {
                 hasUpdate = true
-                statusText = "发现新版本 v\(latestRaw)"
+                statusText = "发现新版本 \(latestTag)"
             } else {
                 hasUpdate = false
                 statusText = "已是最新版本（v\(currentVersion)）"
@@ -56,18 +72,6 @@ final class ClientReleaseChecker {
         } catch {
             statusText = "检查失败：\(error.localizedDescription)"
         }
-    }
-
-    private static func isNewer(_ a: String, than b: String) -> Bool {
-        let pa = a.split(separator: ".").compactMap { Int($0.prefix(while: \.isNumber)) }
-        let pb = b.split(separator: ".").compactMap { Int($0.prefix(while: \.isNumber)) }
-        let n = max(pa.count, pb.count)
-        for i in 0..<n {
-            let va = i < pa.count ? pa[i] : 0
-            let vb = i < pb.count ? pb[i] : 0
-            if va != vb { return va > vb }
-        }
-        return false
     }
 }
 
