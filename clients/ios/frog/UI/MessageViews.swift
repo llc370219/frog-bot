@@ -14,21 +14,22 @@ struct LongPressBubbleTarget: Equatable {
     var frame: CGRect
 }
 
-/// 助理这一侧：圆形头像贴在最后一个气泡左下角（像真实聊天软件），每句话独立成气泡。
+struct BubbleGroupPos: Equatable {
+    var isFirst: Bool = true
+    var isLast: Bool = true
+}
+
+/// 助理这一侧：纯净无头像左侧布局（像短信一样清爽对称）。
 struct AssistantRow<Bubbles: View, Extras: View>: View {
     let session: BotSession
     @ViewBuilder var bubbles: () -> Bubbles
     @ViewBuilder var extras: () -> Extras
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .bottom, spacing: 9) {
-                BotAvatar(client: session.client, profile: session.profile, size: 30)
-                VStack(alignment: .leading, spacing: 5) { bubbles() }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            VStack(alignment: .leading, spacing: 8) { extras() }
-                .padding(.leading, 39)
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 5) { bubbles() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) { extras() }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -37,6 +38,7 @@ struct AssistantRow<Bubbles: View, Extras: View>: View {
 struct MessageRow: View {
     let session: BotSession
     let msg: Msg
+    var groupPos: BubbleGroupPos = BubbleGroupPos()
     var onLongPress: ((LongPressBubbleTarget) -> Void)? = nil
     var onError: (String) -> Void
 
@@ -46,7 +48,7 @@ struct MessageRow: View {
         if msg.role == "user" { userBody } else { assistantBody }
     }
 
-    // MARK: 用户
+    // MARK: 用户（右侧短信气泡）
 
     private var parsedUserContent: (quoteSender: String?, quoteText: String?, body: String) {
         let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -64,13 +66,13 @@ struct MessageRow: View {
     }
 
     private var userBody: some View {
-        let fill = Color.dynamic(0x1d1d1f, 0x343438)
-        let fg = Color.dynamic(0xffffff, 0xf4f4f6)
+        let fill = Color.dynamic(0x1d1d1f, 0x323236)
+        let fg = Color.dynamic(0xffffff, 0xf5f5f7)
         let shape = UnevenRoundedRectangle(
-            topLeadingRadius: 20,
-            bottomLeadingRadius: 20,
-            bottomTrailingRadius: 6,
-            topTrailingRadius: 20,
+            topLeadingRadius: 18,
+            bottomLeadingRadius: 18,
+            bottomTrailingRadius: groupPos.isLast ? 5 : 6,
+            topTrailingRadius: groupPos.isFirst ? 18 : 6,
             style: .continuous
         )
         let parsed = parsedUserContent
@@ -88,17 +90,17 @@ struct MessageRow: View {
                                 if let sender = parsed.quoteSender {
                                     Text(sender)
                                         .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(fg.opacity(0.8))
+                                        .foregroundStyle(fg.opacity(0.82))
                                 }
                                 Text(qText)
                                     .font(.system(size: 12))
-                                    .foregroundStyle(fg.opacity(0.62))
+                                    .foregroundStyle(fg.opacity(0.64))
                                     .lineLimit(2)
                             }
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
-                        .background(fg.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(fg.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
                     Text(parsed.body)
@@ -107,10 +109,9 @@ struct MessageRow: View {
                         .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 15)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9.5)
                 .background(fill, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5))
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .named("chatRoot"))
                 } action: { rect in
@@ -123,37 +124,129 @@ struct MessageRow: View {
                     onLongPress(LongPressBubbleTarget(msg: msg, snippet: parsed.body, frame: userBubbleFrame))
                 }
                 .frame(maxWidth: 520, alignment: .trailing)
-                .padding(.leading, 48)
+                .padding(.leading, 60)
             }
             ReactionsRow(session: session, msg: msg)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    // MARK: 助理
+    // MARK: 助理（左侧纯净短信气泡，无头像，回复就是回复了）
 
     private var assistantBody: some View {
-        AssistantRow(session: session) {
-            if let t = msg.thinking, !t.isEmpty {
-                ThinkingBlock(text: t, ms: msg.thinkingMs)
-            }
+        let hasThinking = !(msg.thinking ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasTools = !msg.tools.isEmpty
+
+        return VStack(alignment: .leading, spacing: 5) {
             if !msg.text.isEmpty {
-                AssistantBubbles(text: msg.text) { snippet, frame in
+                AssistantBubbles(
+                    text: msg.text,
+                    isFirstInGroup: groupPos.isFirst,
+                    isLastInGroup: groupPos.isLast
+                ) { snippet, frame in
                     onLongPress?(LongPressBubbleTarget(msg: msg, snippet: snippet, frame: frame))
                 }
             } else if msg.card == nil && msg.secret == nil && msg.files.isEmpty {
-                AssistantBubbles(text: "…")
+                AssistantBubbles(text: "…", isFirstInGroup: groupPos.isFirst, isLastInGroup: groupPos.isLast)
             }
-        } extras: {
-            if !msg.files.isEmpty { AttachmentList(session: session, files: msg.files) }
-            if !msg.tools.isEmpty {
-                FlowLayout(spacing: 6) {
-                    ForEach(msg.tools, id: \.self) { t in Chip(text: t, systemImage: "eye") }
-                }
+
+            if !msg.files.isEmpty {
+                AttachmentList(session: session, files: msg.files)
             }
-            if let card = msg.card { OptionCardView(session: session, card: card) }
-            if let secret = msg.secret { SecretCardView(session: session, request: secret) }
+            if let card = msg.card {
+                OptionCardView(session: session, card: card)
+            }
+            if let secret = msg.secret {
+                SecretCardView(session: session, request: secret)
+            }
+            if hasThinking || hasTools {
+                BotMetaDisclosure(thinking: msg.thinking, thinkingMs: msg.thinkingMs, tools: msg.tools)
+            }
             ReactionsRow(session: session, msg: msg)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 历史消息气泡下方极克制的元信息折叠行（类似短信“已读”的轻量感；点一下展开思考与查阅记录）。
+private struct BotMetaDisclosure: View {
+    let thinking: String?
+    let thinkingMs: Double?
+    let tools: [String]
+
+    @State private var expanded = false
+
+    private var trimmedThinking: String {
+        (thinking ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var summaryText: String {
+        var parts: [String] = []
+        if !trimmedThinking.isEmpty {
+            let sec = max(1, Int(((thinkingMs ?? 1000) / 1000).rounded()))
+            parts.append("思考 \(sec) 秒")
+        }
+        if !tools.isEmpty {
+            parts.append(tools.count == 1 ? tools[0] : "\(tools.count) 项查阅")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                Haptics.tap()
+                withAnimation(.snappy(duration: 0.22)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(summaryText)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.fg4)
+                .padding(.leading, 4)
+                .padding(.vertical, 1)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !tools.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(tools, id: \.self) { t in
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(Theme.fg4)
+                                    Text(t)
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(Theme.fg3)
+                                }
+                            }
+                        }
+                    }
+                    if !trimmedThinking.isEmpty {
+                        Text(trimmedThinking)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.fg3)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Theme.line2)
+                        .frame(width: 1.5)
+                }
+                .padding(.leading, 4)
+                .padding(.trailing, 24)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
 }
@@ -289,13 +382,13 @@ struct BubbleLongPressOverlay: View {
 
     private var liftedBubble: some View {
         let isUser = alignTrailing
-        let fill = isUser ? Color.dynamic(0x1d1d1f, 0x343438) : Color.dynamic(0xf2f2f5, 0x242427)
-        let fg = isUser ? Color.dynamic(0xffffff, 0xf4f4f6) : Theme.fg
+        let fill = isUser ? Color.dynamic(0x1d1d1f, 0x323236) : Color.dynamic(0xf0f0f3, 0x262629)
+        let fg = isUser ? Color.dynamic(0xffffff, 0xf5f5f7) : Theme.fg
         let shape = UnevenRoundedRectangle(
-            topLeadingRadius: 20,
-            bottomLeadingRadius: isUser ? 20 : 6,
-            bottomTrailingRadius: isUser ? 6 : 20,
-            topTrailingRadius: 20,
+            topLeadingRadius: 18,
+            bottomLeadingRadius: isUser ? 18 : 5,
+            bottomTrailingRadius: isUser ? 5 : 18,
+            topTrailingRadius: 18,
             style: .continuous
         )
         return Text(target.snippet)
@@ -304,9 +397,8 @@ struct BubbleLongPressOverlay: View {
             .lineSpacing(3)
             .lineLimit(12)
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.vertical, 9.5)
             .background(fill, in: shape)
-            .overlay(shape.strokeBorder(isUser ? Color.white.opacity(0.06) : Theme.line, lineWidth: 0.5))
     }
 
     private func emojiButton(_ emoji: String) -> some View {
@@ -358,20 +450,564 @@ struct ReactionsRow: View {
                     Button {
                         if r.by == "user" { Task { try? await session.react(msg.id, r.emoji) } }
                     } label: {
-                        HStack(spacing: 3) {
-                            Text(r.emoji).font(.system(size: 14))
-                            if r.by == "bot" {
-                                BotAvatar(client: session.client, profile: session.profile, size: 15)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(r.by == "user" ? Theme.s3 : Theme.s2, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.6))
+                        Text(r.emoji)
+                            .font(.system(size: 14))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(r.by == "user" ? Theme.s3 : Theme.s2, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.5))
                     }
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
+}
+
+// MARK: - Grok 风格底部流式区（无气泡：思考流 / 工具流 / 流式正文 / 后台任务流）
+
+/// 柔和的黑白灰呼吸脉冲圆点
+struct GrokPulseDot: View {
+    var color: Color = Theme.fg2
+    var size: CGFloat = 6.5
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            let wave = (sin(t * 3.4) + 1) * 0.5 // 0...1
+            ZStack {
+                Circle()
+                    .fill(color.opacity(0.24 * (1 - wave * 0.6)))
+                    .frame(width: size * (1.4 + wave * 0.9), height: size * (1.4 + wave * 0.9))
+                Circle()
+                    .fill(color.opacity(0.65 + 0.35 * wave))
+                    .frame(width: size, height: size)
+            }
+        }
+        .frame(width: size * 2.3, height: size * 2.3)
+    }
+}
+
+/// Grok 风格线性微光扫动文字（用于“正在思考…”“正在查阅…”等流式状态标题）
+struct ShimmerText: View {
+    let text: String
+    var font: Font = .system(size: 13.5, weight: .medium)
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+            let period: Double = 1.9
+            let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+            let center = CGFloat(phase * 1.8 - 0.4)
+            Text(text)
+                .font(font)
+                .foregroundStyle(Theme.fg3)
+                .overlay {
+                    LinearGradient(
+                        stops: [
+                            .init(color: Theme.fg3, location: max(0, center - 0.28)),
+                            .init(color: Theme.fg, location: min(1, max(0, center))),
+                            .init(color: Theme.fg3, location: min(1, center + 0.28)),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .mask(Text(text).font(font))
+                }
+        }
+    }
+}
+
+/// 顶部柔和渐隐的流式滚动视窗（思考流 / 任务实时流尾行专用）
+struct FadingStreamViewport: View {
+    let text: String
+    var maxHeight: CGFloat = 78
+    var fontSize: CGFloat = 13
+
+    private var estimatedHeight: CGFloat {
+        let lines = text.components(separatedBy: "\n").reduce(0) { $0 + max(1, $1.count / 30 + 1) }
+        return min(max(22, CGFloat(lines) * (fontSize + 5.5) + 4), maxHeight)
+    }
+
+    private var needsFade: Bool {
+        estimatedHeight >= maxHeight - 8
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                Text(text)
+                    .font(.system(size: fontSize))
+                    .foregroundStyle(Theme.fg3)
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, needsFade ? 10 : 0)
+                    .id("streamEnd")
+            }
+            .frame(height: estimatedHeight)
+            .mask {
+                if needsFade {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.28),
+                            .init(color: .black, location: 1),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    Color.black
+                }
+            }
+            .onAppear { proxy.scrollTo("streamEnd", anchor: .bottom) }
+            .onChange(of: text) { proxy.scrollTo("streamEnd", anchor: .bottom) }
+        }
+    }
+}
+
+/// 下方实时流区：思考流、工具流、流式回复正文与后台任务流全部无气泡、在下方像 Grok 一样流动显示；
+/// 回复完成后收起，上方落定为干净静止的左侧短信气泡。
+struct LiveStreamArea: View {
+    let session: BotSession
+    var onOpenTray: () -> Void
+
+    private var hasChatActivity: Bool {
+        session.busy
+    }
+
+    private var activeTasks: [BotTask] {
+        session.liveTasks
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if hasChatActivity {
+                chatLiveStream
+            }
+            if !activeTasks.isEmpty {
+                LiveTasksStream(session: session, tasks: activeTasks, onOpenTray: onOpenTray)
+            }
+        }
+        .padding(.top, 10)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var chatLiveStream: some View {
+        let hasThinking = !session.thinking.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasTools = !session.liveTools.isEmpty || !session.toolLabel.isEmpty
+        let hasStreaming = !session.streaming.isEmpty
+
+        VStack(alignment: .leading, spacing: 9) {
+            if !hasThinking && !hasTools && !hasStreaming {
+                HStack(spacing: 7) {
+                    GrokPulseDot(color: Theme.fg2, size: 6)
+                    ShimmerText(text: "正在思考…", font: .system(size: 13.5, weight: .medium))
+                }
+                .padding(.vertical, 2)
+            }
+
+            if hasThinking {
+                LiveThinkingStream(
+                    text: session.thinking,
+                    startedAt: session.thinkStart,
+                    endedAt: session.thinkEnd,
+                    isAnswering: hasStreaming || hasTools
+                )
+            }
+
+            if hasTools {
+                LiveToolStream(
+                    tools: session.liveTools,
+                    currentLabel: session.toolLabel,
+                    isStreamingAnswer: hasStreaming
+                )
+            }
+
+            if hasStreaming {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 7) {
+                        GrokPulseDot(color: Theme.fg2, size: 5)
+                        ShimmerText(text: "正在回复", font: .system(size: 12.5, weight: .medium))
+                    }
+                    MarkdownView(
+                        text: session.streaming,
+                        streaming: true,
+                        fontSize: 15.5,
+                        fillWidth: true,
+                        pulseCursor: true,
+                        textColor: Theme.fg2
+                    )
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(Theme.line2)
+                            .frame(width: 1.5)
+                    }
+                    .padding(.leading, 5)
+                    .padding(.trailing, 16)
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+private struct LiveThinkingStream: View {
+    let text: String
+    let startedAt: Double
+    let endedAt: Double
+    let isAnswering: Bool
+
+    @State private var userExpanded: Bool? = nil
+
+    private var thinkingNow: Bool { endedAt == 0 && !isAnswering }
+
+    private var mode: DisplayMode {
+        if let userExpanded {
+            return userExpanded ? .full : .collapsed
+        }
+        return thinkingNow ? .preview : .collapsed
+    }
+
+    private enum DisplayMode { case collapsed, preview, full }
+
+    private func seconds(_ ms: Double) -> Int {
+        max(1, Int((ms / 1000).rounded()))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                Haptics.tap()
+                withAnimation(.snappy(duration: 0.2)) {
+                    switch mode {
+                    case .collapsed: userExpanded = true
+                    case .preview: userExpanded = true
+                    case .full: userExpanded = false
+                    }
+                }
+            } label: {
+                HStack(spacing: 7) {
+                    if thinkingNow {
+                        GrokPulseDot(color: Theme.fg2, size: 5.5)
+                        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                            let elapsed = ctx.date.timeIntervalSince1970 * 1000 - startedAt
+                            ShimmerText(text: "正在思考 · \(seconds(elapsed))s", font: .system(size: 13, weight: .medium))
+                        }
+                    } else {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.fg4)
+                        Text("已思考 \(seconds(endedAt > startedAt ? endedAt - startedAt : 1000)) 秒")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Theme.fg4)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.fg4)
+                        .rotationEffect(.degrees(mode == .full ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            switch mode {
+            case .collapsed:
+                EmptyView()
+            case .preview:
+                FadingStreamViewport(text: text.trimmingCharacters(in: .whitespacesAndNewlines), maxHeight: 74, fontSize: 13)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1).fill(Theme.line2).frame(width: 1.5)
+                    }
+                    .padding(.leading, 5)
+                    .padding(.trailing, 18)
+            case .full:
+                Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.fg3)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1).fill(Theme.line2).frame(width: 1.5)
+                    }
+                    .padding(.leading, 5)
+                    .padding(.trailing, 18)
+            }
+        }
+        .onChange(of: thinkingNow) { _, active in
+            if !active { userExpanded = nil }
+        }
+    }
+}
+
+private struct LiveToolStream: View {
+    let tools: [String]
+    let currentLabel: String
+    let isStreamingAnswer: Bool
+
+    private var entries: [String] {
+        var list = tools
+        if !currentLabel.isEmpty && !list.contains(currentLabel) {
+            list.append(currentLabel)
+        }
+        return list
+    }
+
+    var body: some View {
+        let list = entries
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(list.enumerated()), id: \.offset) { idx, label in
+                let isActive = !isStreamingAnswer && idx == list.count - 1
+                HStack(spacing: 7) {
+                    if isActive {
+                        GrokPulseDot(color: Theme.fg2, size: 5.5)
+                        ShimmerText(text: Fmt.liveToolLabel(label), font: .system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                    } else {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Theme.fg4)
+                            .frame(width: 13)
+                        Text(label)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.fg4)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 活跃后台任务流（无大卡片，以 Grok 式极简轨道在聊天流底部实时流动）
+private struct LiveTasksStream: View {
+    let session: BotSession
+    let tasks: [BotTask]
+    var onOpenTray: () -> Void
+
+    @State private var expandedTaskIDs: Set<String> = []
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let now = ctx.date.timeIntervalSince1970 * 1000
+            let pos = session.queuePositions
+            VStack(alignment: .leading, spacing: 10) {
+                if let lead = tasks.first {
+                    liveTaskBlock(lead, now: now, pos: pos[lead.id])
+                }
+                if tasks.count > 1 {
+                    Button {
+                        Haptics.tap()
+                        onOpenTray()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.stack.3d.up")
+                                .font(.system(size: 11))
+                            Text("还有 \(tasks.count - 1) 个后台任务 · 查看全部")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Theme.fg3)
+                        .padding(.leading, 4)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func liveTaskBlock(_ task: BotTask, now: Double, pos: Int?) -> some View {
+        let isRunning = task.status == .running
+        let expanded = expandedTaskIDs.contains(task.id)
+        let quiet = isRunning && task.awaiting == 0 ? now - task.lastEvent : 0
+        let stalled = quiet >= session.stallMs
+        let recentSteps: [Step] = expanded ? task.steps : Array(task.steps.suffix(3))
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Button {
+                    Haptics.tap()
+                    withAnimation(.snappy(duration: 0.2)) {
+                        if expanded { expandedTaskIDs.remove(task.id) } else { expandedTaskIDs.insert(task.id) }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if task.awaiting > 0 {
+                            Circle().fill(Theme.warnDot).frame(width: 7.5, height: 7.5)
+                        } else if isRunning {
+                            Spinner(size: 13.5, tint: Theme.fg2)
+                        } else if task.status == .queued {
+                            Image(systemName: "hourglass")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Theme.fg3)
+                        } else {
+                            Image(systemName: "pause.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Theme.warn)
+                        }
+
+                        if isRunning && task.awaiting == 0 {
+                            ShimmerText(text: task.title, font: .system(size: 13.5, weight: .medium))
+                                .lineLimit(1)
+                        } else {
+                            Text(task.title)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(task.awaiting > 0 ? Theme.warn : Theme.fg2)
+                                .lineLimit(1)
+                        }
+
+                        Text(statusMeta(task, now: now, pos: pos))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(task.awaiting > 0 ? Theme.warn : Theme.fg4)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        if !task.steps.isEmpty {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Theme.fg4)
+                                .rotationEffect(.degrees(expanded ? 180 : 0))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                TaskMenu(session: session, task: task, pos: pos)
+                    .frame(height: 24)
+            }
+
+            // 左侧极细引导线的步骤流 + 实时思考/输出尾行
+            if !recentSteps.isEmpty || (isRunning && (!task.thinking.isEmpty || !task.text.isEmpty || quiet >= quietMs)) || task.status != .running {
+                VStack(alignment: .leading, spacing: 5) {
+                    if !expanded && task.steps.count > recentSteps.count {
+                        Text("前面已完成 \(task.steps.count - recentSteps.count) 步")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Theme.fg4)
+                    }
+
+                    ForEach(Array(recentSteps.enumerated()), id: \.offset) { _, step in
+                        if expanded {
+                            StepRow(step: step, now: now)
+                        } else {
+                            compactStepLine(step, now: now)
+                        }
+                    }
+
+                    if isRunning && !task.thinking.isEmpty && task.text.isEmpty {
+                        FadingStreamViewport(
+                            text: task.thinking.trimmingCharacters(in: .whitespacesAndNewlines),
+                            maxHeight: 52,
+                            fontSize: 12.5
+                        )
+                    }
+
+                    if isRunning && !task.text.isEmpty {
+                        FadingStreamViewport(
+                            text: task.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                            maxHeight: 62,
+                            fontSize: 13
+                        )
+                    }
+
+                    if isRunning && recentSteps.isEmpty && task.thinking.isEmpty && task.text.isEmpty {
+                        Text(Fmt.nowDoing(task) + "…")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.fg3)
+                    }
+
+                    if !isRunning && recentSteps.isEmpty {
+                        Text(task.status == .queued
+                             ? (pos.map { "排队中 · 第 \($0) 位" } ?? "马上开始…")
+                             : (task.stopReason == "held" ? "待办 · 等你说开始" : "已暂停 · 进度已保存"))
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.fg3)
+                    }
+
+                    if stalled {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("已 \(Fmt.ago(quiet).replacingOccurrences(of: "前", with: ""))没有新进展，可能在等较慢命令或已卡住")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Theme.warn)
+                            HStack(spacing: 8) {
+                                Button("停止") { Task { try? await session.task(task.id, "cancel") } }
+                                    .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
+                                Button("停止并重试") {
+                                    Task {
+                                        try? await session.task(task.id, "cancel")
+                                        try? await Task.sleep(nanoseconds: 400_000_000)
+                                        try? await session.task(task.id, "retry")
+                                    }
+                                }
+                                .buttonStyle(PillButtonStyle(kind: .secondary, compact: true))
+                            }
+                        }
+                        .padding(.top, 2)
+                    } else if isRunning && quiet >= quietMs {
+                        Text("仍在工作…（上次动作 \(Fmt.ago(quiet))）")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.fg4)
+                    }
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(task.awaiting > 0 ? Theme.warn.opacity(0.45) : Theme.line2)
+                        .frame(width: 1.5)
+                }
+                .padding(.leading, 6)
+                .padding(.trailing, 12)
+            }
+        }
+    }
+
+    private func compactStepLine(_ step: Step, now: Double) -> some View {
+        let d = Fmt.describe(step.tool, step.args)
+        let label = d.verb + (d.target.isEmpty ? "" : " " + d.target)
+        return HStack(spacing: 6) {
+            if !step.done {
+                GrokPulseDot(color: Theme.fg2, size: 4.5)
+                ShimmerText(text: label, font: .system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if now - step.at > 3000 {
+                    Text("\(Int((now - step.at) / 1000))s")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Theme.fg4)
+                }
+            } else {
+                Image(systemName: step.denied || step.error ? "exclamationmark.triangle" : "checkmark")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(step.denied ? Theme.danger : step.error ? Theme.warn : Theme.fg4)
+                    .frame(width: 12)
+                Text(label)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Theme.fg4)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+    }
+
+    private func statusMeta(_ task: BotTask, now: Double, pos: Int?) -> String {
+        if task.awaiting > 0 { return "等你确认" }
+        switch task.status {
+        case .running:
+            return Fmt.clock(task.elapsed(now))
+        case .queued:
+            return pos.map { "第 \($0) 位" } ?? "排队中"
+        case .paused:
+            return "已暂停"
+        default:
+            return ""
         }
     }
 }

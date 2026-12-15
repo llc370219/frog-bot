@@ -16,7 +16,7 @@ import (
 )
 
 func TestQuotaManagerSniffCooldownAndFailover(t *testing.T) {
-	qm := NewQuotaManager([]string{"codex", "claude", "gemini"}, 2, 15.0)
+	qm := NewQuotaManager([]string{"codex", "claude", "grok"}, 2, 15.0)
 	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	qm.Now = func() time.Time { return now }
 	qm.AvailabilityCheck = func(string) bool { return true }
@@ -36,11 +36,11 @@ func TestQuotaManagerSniffCooldownAndFailover(t *testing.T) {
 		t.Fatalf("expected failover to claude, got %s err=%v", cli2, err)
 	}
 
-	// Sniff remaining percentage dropping below 15% reserve line -> DEGRADED -> failover to gemini
+	// Sniff remaining percentage dropping below 15% reserve line -> DEGRADED -> failover to grok
 	qm.SniffLine("claude", "Warning: 10% remaining in your 5h window")
 	cli3, err := qm.SelectCLI("codex", nil)
-	if err != nil || cli3 != "gemini" {
-		t.Fatalf("expected failover to gemini when claude degraded, got %s err=%v", cli3, err)
+	if err != nil || cli3 != "grok" {
+		t.Fatalf("expected failover to grok when claude degraded, got %s err=%v", cli3, err)
 	}
 
 	// Advance time past codex cooldown -> codex recovers automatically

@@ -160,83 +160,87 @@ extension Markdown {
     }
 }
 
-/// 助理的回复：每句话一个气泡（像聊天软件），代码、列表、标题各占一个气泡。
+/// 助理的已完成回复：像短信一样以干净稳定的左侧气泡呈现；
+/// 普通段落/列表/引用合并为完整气泡，仅在出现独立代码块时分离成代码卡片以便横向阅读。
 @MainActor
 struct AssistantBubbles: View {
     let text: String
-    var streaming = false
+    var isFirstInGroup: Bool = true
+    var isLastInGroup: Bool = true
     var onLongPressBubble: ((String, CGRect) -> Void)? = nil
 
-    private enum Piece: Hashable {
-        case sentence(String)
-        case block(MDBlock)
+    private enum Segment: Hashable {
+        case text(String, singleParagraph: String?)
+        case code(lang: String, code: String)
 
-        var plainText: String {
+        var copyText: String {
             switch self {
-            case .sentence(let s): return s
-            case .block(let b): return AssistantBubbles.source(b)
+            case .text(let md, _): return md
+            case .code(_, let code): return code
             }
         }
     }
 
-    private var pieces: [Piece] {
-        var out: [Piece] = []
-        for b in Markdown.blocks(text) {
-            if case .paragraph(let p) = b {
-                let sents = Markdown.splitSentences(p)
-                if sents.isEmpty { out.append(.sentence(p)) } else { out += sents.map(Piece.sentence) }
+    private var segments: [Segment] {
+        let blocks = Markdown.blocks(text)
+        var out: [Segment] = []
+        var buffer: [MDBlock] = []
+
+        func flushBuffer() {
+            guard !buffer.isEmpty else { return }
+            if buffer.count == 1, case .paragraph(let p) = buffer[0] {
+                out.append(.text(p, singleParagraph: p))
             } else {
-                out.append(.block(b))
+                let md = buffer.map(Self.source).joined(separator: "\n\n")
+                out.append(.text(md, singleParagraph: nil))
+            }
+            buffer.removeAll()
+        }
+
+        for b in blocks {
+            if case .code(let lang, let code) = b {
+                flushBuffer()
+                out.append(.code(lang: lang, code: code))
+            } else {
+                buffer.append(b)
             }
         }
+        flushBuffer()
         return out
     }
 
     var body: some View {
-        let list = pieces
-        VStack(alignment: .leading, spacing: 4) {
-            if list.isEmpty && streaming {
-                bubble(first: true, last: true, copyText: nil) { TypingDots(size: 6).padding(.vertical, 4) }
-            }
-            ForEach(Array(list.enumerated()), id: \.offset) { i, piece in
-                let first = i == 0
-                let last = i == list.count - 1
-                switch piece {
-                case .sentence(let s):
-                    bubble(first: first, last: last, copyText: streaming ? nil : s) {
-                        inline(s, caret: streaming && last)
-                            .font(.system(size: 16))
-                            .foregroundStyle(Theme.fg)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                case .block(let b):
-                    if case .code(let lang, let code) = b {
-                        CodeBlock(lang: lang, code: code).frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        bubble(first: first, last: last, copyText: streaming ? nil : piece.plainText) {
-                            MarkdownView(text: Self.source(b), streaming: streaming && last, fontSize: 16)
+        let list = segments
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(list.enumerated()), id: \.offset) { i, seg in
+                let segFirst = (i == 0) ? isFirstInGroup : true
+                let segLast = (i == list.count - 1) ? isLastInGroup : true
+                switch seg {
+                case .text(let md, let singleParagraph):
+                    InteractiveAssistantBubble(
+                        isFirst: segFirst,
+                        isLast: segLast,
+                        copyText: text,
+                        onLongPress: onLongPressBubble
+                    ) {
+                        if let single = singleParagraph {
+                            Text(Markdown.inline(single))
+                                .font(.system(size: 16))
+                                .foregroundStyle(Theme.fg)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            MarkdownView(text: md, streaming: false, fontSize: 16, fillWidth: false)
                         }
                     }
+                    .padding(.trailing, 52)
+                case .code(let lang, let code):
+                    CodeBlock(lang: lang, code: code)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 16)
                 }
             }
         }
-    }
-
-    private func inline(_ s: String, caret: Bool) -> Text {
-        var t = Text(Markdown.inline(s))
-        if caret { t = t + Text(" ▍").foregroundColor(Theme.accent) }
-        return t
-    }
-
-    private func bubble<C: View>(first: Bool, last: Bool, copyText: String?, @ViewBuilder _ content: @escaping () -> C) -> some View {
-        InteractiveAssistantBubble(
-            first: first,
-            last: last,
-            copyText: copyText,
-            onLongPress: onLongPressBubble,
-            content: content
-        )
     }
 
     /// 把一个块还原成 Markdown 文本，交给 MarkdownView 显示
@@ -254,8 +258,8 @@ struct AssistantBubbles: View {
 }
 
 private struct InteractiveAssistantBubble<Content: View>: View {
-    let first: Bool
-    let last: Bool
+    let isFirst: Bool
+    let isLast: Bool
     let copyText: String?
     var onLongPress: ((String, CGRect) -> Void)?
     @ViewBuilder var content: () -> Content
@@ -264,10 +268,10 @@ private struct InteractiveAssistantBubble<Content: View>: View {
 
     private var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
-            topLeadingRadius: first ? 20 : 12,
-            bottomLeadingRadius: last ? 6 : 20,
-            bottomTrailingRadius: 20,
-            topTrailingRadius: 20,
+            topLeadingRadius: isFirst ? 18 : 6,
+            bottomLeadingRadius: isLast ? 5 : 6,
+            bottomTrailingRadius: 18,
+            topTrailingRadius: 18,
             style: .continuous
         )
     }
@@ -275,10 +279,9 @@ private struct InteractiveAssistantBubble<Content: View>: View {
     var body: some View {
         content()
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color.dynamic(0xf2f2f5, 0x242427), in: shape)
-            .overlay(shape.strokeBorder(Theme.line, lineWidth: 0.5))
-            .frame(maxWidth: 560, alignment: .leading)
+            .padding(.vertical, 9.5)
+            .background(Color.dynamic(0xf0f0f3, 0x262629), in: shape)
+            .frame(maxWidth: 540, alignment: .leading)
             .onGeometryChange(for: CGRect.self) { proxy in
                 proxy.frame(in: .named("chatRoot"))
             } action: { rect in
@@ -298,21 +301,34 @@ struct MarkdownView: View {
     let text: String
     var streaming = false
     var fontSize: CGFloat = 16
+    var fillWidth = true
+    var pulseCursor = false
+    var textColor: Color = Theme.fg
 
     var body: some View {
         let blocks = Markdown.blocks(text)
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { idx, block in
                 blockView(block, last: idx == blocks.count - 1)
             }
-            if blocks.isEmpty && streaming { Text("▍").foregroundStyle(Theme.accent) }
+            if blocks.isEmpty && streaming {
+                Text(pulseCursor ? "●" : "▍")
+                    .font(.system(size: pulseCursor ? 9 : fontSize))
+                    .foregroundStyle(pulseCursor ? Theme.fg3 : Theme.accent)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: fillWidth ? .infinity : nil, alignment: .leading)
     }
 
     private func inlineText(_ s: String, last: Bool) -> Text {
         var t = Text(Markdown.inline(s))
-        if streaming && last { t = t + Text(" ▍").foregroundColor(Theme.accent) }
+        if streaming && last {
+            if pulseCursor {
+                t = t + Text(" ●").font(.system(size: 8.5)).foregroundColor(Theme.fg3)
+            } else {
+                t = t + Text(" ▍").foregroundColor(Theme.accent)
+            }
+        }
         return t
     }
 
@@ -322,13 +338,13 @@ struct MarkdownView: View {
         case .paragraph(let s):
             inlineText(s, last: last)
                 .font(.system(size: fontSize))
-                .foregroundStyle(Theme.fg)
+                .foregroundStyle(textColor)
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
         case .heading(let level, let s):
             inlineText(s, last: last)
                 .font(.system(size: level == 1 ? fontSize + 4.5 : level == 2 ? fontSize + 2.5 : fontSize + 0.5, weight: .semibold))
-                .foregroundStyle(Theme.fg)
+                .foregroundStyle(textColor)
                 .padding(.top, 4)
                 .fixedSize(horizontal: false, vertical: true)
         case .code(let lang, let code):
@@ -344,7 +360,7 @@ struct MarkdownView: View {
                             .frame(minWidth: 14, alignment: .trailing)
                         inlineText(item, last: last && i == items.count - 1)
                             .font(.system(size: fontSize))
-                            .foregroundStyle(Theme.fg)
+                            .foregroundStyle(textColor)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }

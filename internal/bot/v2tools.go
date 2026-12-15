@@ -217,7 +217,7 @@ func (b *Bot) v2Tools() []onefrog.Tool {
 			}),
 
 		mk("dispatch_cli_task",
-			"异步派单给当前 Bot 已启用的本机外部 Agent（如 agy/claude/codex/grok/gemini/pi）执行开发、文档或审核任务。支持 worktree=true 在独立 Git 分支并行写入互不冲突；审核任务可设 mode=plan + target_task_id 自动附带目标分支 diff，并可选 json_schema 要求结构化结论。立即返回 task_id，完成后回调摘要。",
+			"异步派单给当前 Bot 已启用的本机外部 Agent（claude/codex/agy/grok/pi）执行开发、文档或审核任务。支持 worktree=true 在独立 Git 分支并行写入互不冲突；审核任务可设 mode=plan + target_task_id 自动附带目标分支 diff，并可选 json_schema 要求结构化结论。立即返回 task_id，完成后回调摘要。",
 			`{"type":"object","properties":{"mode":{"type":"string","enum":["plan","auto"]},"cli_preference":{"type":"string","description":"指定执行器（必须在本 Bot 已启用的 Agent 列表中）"},"model":{"type":"string","description":"可选覆盖模型 ID，留空则沿用该 Agent 配置的模型"},"effort":{"type":"string","description":"可选覆盖思考力度（low|medium|high|xhigh|max），留空则沿用该 Agent 配置"},"role":{"type":"string","description":"协作角色标签，如 frontend|backend|docs|review"},"worktree":{"type":"boolean","description":"在 Git 仓库中启用独立 worktree 分支隔离，允许多个 Agent 同时写同一仓库（并行改代码时建议 true）"},"branch":{"type":"string","description":"可选自定义分支名后缀"},"target_task_id":{"type":"string","description":"审核类任务可填目标任务 ID，自动附带该任务分支的 git diff"},"json_schema":{"type":"string","description":"可选 JSON Schema 字符串，强制审核/结构化任务输出规范 JSON"},"task_prompt":{"type":"string"},"timeout":{"type":"integer"}},"required":["task_prompt"]}`,
 			func(ctx context.Context, raw json.RawMessage) (string, error) {
 				hr := b.hostRuntime()

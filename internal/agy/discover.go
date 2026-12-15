@@ -105,6 +105,23 @@ var agentCatalog = []agentSpec{
 		DefaultModel: "default",
 	},
 	{
+		ID:          "grok",
+		Name:        "Grok CLI",
+		BinNames:    []string{"grok"},
+		EnvOverride: "FROGBOT_GROK_BIN",
+		Protocol:    "acp",
+		ACPArgs:     []string{"agent", "stdio"},
+		DefaultMode: "auto",
+		Modes:       defaultModes,
+		Models: []ModelOption{
+			{ID: "default", Name: "默认模型"},
+			{ID: "grok-4.6", Name: "Grok 4.6"},
+			{ID: "grok-4.5", Name: "Grok 4.5"},
+		},
+		Efforts:      []string{"low", "medium", "high"},
+		DefaultModel: "default",
+	},
+	{
 		ID:          "pi",
 		Name:        "Pi",
 		BinNames:    []string{"pi"},
@@ -118,49 +135,6 @@ var agentCatalog = []agentSpec{
 			{ID: "default", Name: "默认模型"},
 		},
 		Efforts:      []string{"low", "medium", "high", "xhigh", "max"},
-		DefaultModel: "default",
-	},
-	{
-		ID:          "gemini",
-		Name:        "Gemini CLI",
-		BinNames:    []string{"gemini"},
-		EnvOverride: "FROGBOT_GEMINI_BIN",
-		Protocol:    "acp",
-		ACPArgs:     []string{"--experimental-acp"},
-		DefaultMode: "auto",
-		Modes:       defaultModes,
-		Models: []ModelOption{
-			{ID: "default", Name: "默认模型"},
-			{ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro"},
-			{ID: "gemini-2.5-flash", Name: "Gemini 2.5 Flash"},
-		},
-		DefaultModel: "default",
-	},
-	{
-		ID:          "opencode",
-		Name:        "OpenCode",
-		BinNames:    []string{"opencode"},
-		EnvOverride: "FROGBOT_OPENCODE_BIN",
-		Protocol:    "acp",
-		ACPArgs:     []string{"acp"},
-		DefaultMode: "auto",
-		Modes:       defaultModes,
-	},
-	{
-		ID:          "grok",
-		Name:        "Grok CLI",
-		BinNames:    []string{"grok"},
-		EnvOverride: "FROGBOT_GROK_BIN",
-		Protocol:    "acp",
-		ACPArgs:     []string{"acp"},
-		DefaultMode: "auto",
-		Modes:       defaultModes,
-		Models: []ModelOption{
-			{ID: "default", Name: "默认模型"},
-			{ID: "grok-4.6", Name: "Grok 4.6"},
-			{ID: "grok-4.5", Name: "Grok 4.5"},
-		},
-		Efforts:      []string{"low", "medium", "high"},
 		DefaultModel: "default",
 	},
 }
@@ -293,9 +267,11 @@ func hostSearchDirs() []string {
 	for _, home := range homes {
 		for _, rel := range []string{
 			filepath.Join(".local", "bin"),
+			filepath.Join(".local", "npm", "bin"),
 			"bin",
 			filepath.Join(".gemini", "antigravity-cli", "bin"),
 			filepath.Join(".antigravity", "bin"),
+			filepath.Join(".grok", "bin"),
 			filepath.Join(".npm-global", "bin"),
 			filepath.Join(".yarn", "bin"),
 			filepath.Join(".bun", "bin"),
@@ -306,7 +282,6 @@ func hostSearchDirs() []string {
 			filepath.Join(".local", "share", "mise", "shims"),
 			filepath.Join(".local", "share", "pnpm"),
 			filepath.Join("Library", "pnpm"),
-			filepath.Join(".opencode", "bin"),
 		} {
 			add(filepath.Join(home, rel))
 		}

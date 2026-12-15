@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Binding var path: [Nav]
     @AppStorage(Prefs.appearance) private var appearance = "system"
     @AppStorage(Prefs.developerMode) private var developerMode = false
+    @AppStorage(Prefs.codingModeEnabled) private var codingModeEnabled = true
     @AppStorage(Prefs.sshEnabled) private var sshEnabled = false
     @State private var selectedServerID: UUID?
     @State private var versionTapCount = 0
@@ -80,6 +81,15 @@ struct SettingsView: View {
 
             if developerMode {
                 Section {
+                    Toggle(isOn: $codingModeEnabled) {
+                        Label("Coding 模式", systemImage: "chevron.left.forwardslash.chevron.right")
+                    }
+                    .onChange(of: codingModeEnabled) { _, enabled in
+                        if !enabled && UserDefaults.standard.string(forKey: "home.tab") == HomeTab.coding.rawValue {
+                            UserDefaults.standard.set(HomeTab.bot.rawValue, forKey: "home.tab")
+                        }
+                    }
+
                     Toggle(isOn: $sshEnabled) {
                         Label("SSH 终端", systemImage: "terminal")
                     }
@@ -117,16 +127,18 @@ struct SettingsView: View {
                         Haptics.tap()
                         withAnimation(.snappy(duration: 0.22)) {
                             sshEnabled = false
+                            codingModeEnabled = true
                             developerMode = false
                             versionTapCount = 0
+                            if UserDefaults.standard.string(forKey: "home.tab") == HomeTab.coding.rawValue {
+                                UserDefaults.standard.set(HomeTab.bot.rawValue, forKey: "home.tab")
+                            }
                         }
                     }
                 } header: {
                     Text("开发者模式")
                 } footer: {
-                    Text(sshEnabled
-                         ? "SSH 仅向已开启开发者模式的用户展示，本地私钥保存在系统钥匙串中，不上传云端。也可在首页左下角菜单快速进入。"
-                         : "开启后可使用原生 SSH 终端直连服务器并管理本机密钥。")
+                    Text(developerModeFooterText)
                 }
             }
 
@@ -137,6 +149,7 @@ struct SettingsView: View {
                     if versionTapCount >= 7 {
                         Haptics.success()
                         withAnimation(.snappy(duration: 0.24)) {
+                            codingModeEnabled = true
                             developerMode = true
                             versionTapCount = 0
                         }
@@ -182,6 +195,19 @@ struct SettingsView: View {
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+
+    private var developerModeFooterText: String {
+        switch (codingModeEnabled, sshEnabled) {
+        case (true, true):
+            return "Coding 模式与 SSH 终端仅向已开启开发者模式的用户展示。本地私钥保存在系统钥匙串中，不上传云端；SSH 也可在首页左下角菜单快速进入。"
+        case (true, false):
+            return "首页顶部已显示「Coding」工作台入口；开启 SSH 终端后可直连服务器并管理本机密钥。"
+        case (false, true):
+            return "SSH 仅向已开启开发者模式的用户展示，本地私钥保存在系统钥匙串中，不上传云端。也可在首页左下角菜单快速进入。"
+        case (false, false):
+            return "可按需开启首页「Coding」工作台或原生 SSH 终端。"
+        }
     }
 }
 
@@ -541,12 +567,12 @@ struct ServerSettingsView: View {
             if server.isOnline {
                 Section {
                     NavigationLink(value: Nav.cliAuth(server.id)) {
-                        Label("官方 CLI 账号登录", systemImage: "terminal")
+                        Label("官方 CLI 安装与登录", systemImage: "terminal")
                     }
                 } header: {
-                    Text("Coding CLI")
+                    Text("官方 CLI")
                 } footer: {
-                    Text("本处仅支持 Antigravity / Codex / Claude / Gemini / Grok 远程登录（非反代）；其他工具请自行登录，支持识别使用。")
+                    Text("支持 Claude Code / Codex / Antigravity (agy) / Grok CLI / Pi 一键安装与主机终端（SSH 方式）登录，同时供 Bot 大脑与子 Agent 使用。")
                 }
             }
 

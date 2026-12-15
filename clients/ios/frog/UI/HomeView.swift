@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 顶部主导航栏选项卡（顺序固定：Bot / Coding / 日程 / 备忘录）
+/// 顶部主导航栏选项卡（默认：Bot / 日程 / 备忘录；开启开发者模式后显示 Coding）
 enum HomeTab: String, CaseIterable, Hashable, Identifiable {
     case bot
     case coding
@@ -35,8 +35,8 @@ enum BotListFilter: String, CaseIterable, Hashable {
     case active = "运行中"
 }
 
-/// 首页：顶部设置圆钮 + 展开式胶囊导航菜单（Bot / Coding / 日程 / 备忘录），
-/// 四个主标签全部直连真实后端接口。
+/// 首页：顶部设置圆钮 + 展开式胶囊导航菜单（默认 Bot / 日程 / 备忘录，开发者模式可开启 Coding），
+/// 主标签全部直连真实后端接口。
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Binding var path: [Nav]
@@ -46,6 +46,7 @@ struct HomeView: View {
     @AppStorage("home.grouped") private var groupedByPinned = true
     @AppStorage("home.pinnedBots") private var pinnedKeysRaw = ""
     @AppStorage(Prefs.developerMode) private var developerMode = false
+    @AppStorage(Prefs.codingModeEnabled) private var codingModeEnabled = true
     @AppStorage(Prefs.sshEnabled) private var sshEnabled = false
 
     @State private var searchText = ""
@@ -76,6 +77,18 @@ struct HomeView: View {
     @State private var showingNewProjectSheet = false
     @State private var homeError: String?
     @FocusState private var searchFocused: Bool
+
+    private var showCodingTab: Bool {
+        developerMode && codingModeEnabled
+    }
+
+    private var visibleTabs: [HomeTab] {
+        HomeTab.allCases.filter { $0 != .coding || showCodingTab }
+    }
+
+    private var effectiveTab: HomeTab {
+        (activeTab == .coding && !showCodingTab) ? .bot : activeTab
+    }
 
     private var activeServer: ServerEntry? {
         model.servers.first { $0.id.uuidString == selectedServerID } ?? model.primaryServer
@@ -113,7 +126,7 @@ struct HomeView: View {
                 if let server = activeServer {
                     let workspace = model.workspace(for: server)
                     Group {
-                        switch activeTab {
+                        switch effectiveTab {
                         case .bot:
                             botChatListContent(server: server)
                         case .coding:
@@ -192,7 +205,7 @@ struct HomeView: View {
                     Spacer(minLength: 80)
                     HStack {
                         HomeFloatingOptionsMenu(
-                            activeTab: activeTab,
+                            activeTab: effectiveTab,
                             activeServer: server,
                             allServers: model.servers,
                             selectedServerID: $selectedServerID,
@@ -227,7 +240,7 @@ struct HomeView: View {
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let server = activeServer {
-                if activeTab == .schedule {
+                if effectiveTab == .schedule {
                     ScheduleBottomBar(
                         section: $scheduleSection,
                         botFilter: $scheduleBotFilter,
@@ -250,7 +263,20 @@ struct HomeView: View {
         .onChange(of: activeTab) {
             showingOptionsMenu = false
         }
+        .onChange(of: showCodingTab) { _, visible in
+            if !visible {
+                showingNewCodingSession = false
+                codingAgentFilter = nil
+                codingStatusFilter = .all
+                if activeTab == .coding {
+                    activeTab = .bot
+                }
+            }
+        }
         .onAppear {
+            if !showCodingTab && activeTab == .coding {
+                activeTab = .bot
+            }
             if DebugFlags.scheduleGrid {
                 DebugFlags.scheduleGrid = false
                 scheduleDisplayMode = .grid
@@ -318,16 +344,16 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 顶部菜单栏（左上设置 + Bot / Coding / 日程 / 备忘录）
+    // MARK: - 顶部菜单栏（左上设置 + Bot / [Coding] / 日程 / 备忘录）
 
     private var topNavigationBar: some View {
         HStack(spacing: 8) {
             settingsButton
 
-            ForEach(HomeTab.allCases) { tab in
-                let isSelected = (activeTab == tab)
+            ForEach(visibleTabs) { tab in
+                let isSelected = (effectiveTab == tab)
                 Button {
-                    guard activeTab != tab else { return }
+                    guard effectiveTab != tab else { return }
                     Haptics.tap()
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                         activeTab = tab
@@ -677,7 +703,7 @@ struct HomeView: View {
 
     private var optionsMenuButton: some View {
         let hasActiveFilter: Bool = {
-            switch activeTab {
+            switch effectiveTab {
             case .coding: return codingAgentFilter != nil || codingStatusFilter != .all
             case .memos: return memoFilter != .all
             default: return filter != .all
@@ -721,9 +747,9 @@ struct HomeView: View {
                 "",
                 text: $searchText,
                 prompt: Text(
-                    activeTab == .coding
+                    effectiveTab == .coding
                         ? "搜索项目、Agent 或对话"
-                        : activeTab == .memos ? "搜索备忘录标题或内容" : "搜索"
+                        : effectiveTab == .memos ? "搜索备忘录标题或内容" : "搜索"
                 ).foregroundStyle(Theme.fg3)
             )
             .font(.system(size: 16))
@@ -751,14 +777,14 @@ struct HomeView: View {
 
     private var addButton: some View {
         Menu {
-            if activeTab == .memos {
+            if effectiveTab == .memos {
                 if let server = activeServer {
                     Button {
                         Haptics.tap()
                         path.append(.memoEditor(server: server.id, memoID: nil))
                     } label: { Label("新建备忘录", systemImage: "square.and.pencil") }
                 }
-            } else if activeTab == .coding {
+            } else if effectiveTab == .coding {
                 Button {
                     Haptics.tap()
                     newCodingProjectID = nil
@@ -796,9 +822,9 @@ struct HomeView: View {
                 .overlay(Circle().strokeBorder(Theme.glassStrokeTop, lineWidth: 0.75))
         } primaryAction: {
             Haptics.tap()
-            if activeTab == .memos, let server = activeServer {
+            if effectiveTab == .memos, let server = activeServer {
                 path.append(.memoEditor(server: server.id, memoID: nil))
-            } else if activeTab == .coding {
+            } else if effectiveTab == .coding {
                 newCodingProjectID = nil
                 newCodingAgentID = nil
                 showingNewCodingSession = true
@@ -808,7 +834,7 @@ struct HomeView: View {
                 model.sheet = .addServer
             }
         }
-        .accessibilityLabel(activeTab == .memos ? "新建备忘录" : "新建")
+        .accessibilityLabel(effectiveTab == .memos ? "新建备忘录" : "新建")
     }
 }
 
@@ -1088,7 +1114,7 @@ private struct HomeFloatingOptionsMenu: View {
         .shadow(color: .black.opacity(0.16), radius: 22, x: 0, y: 8)
         .task {
             async let u: Void = workspace.refreshUsage()
-            if workspace.agy.status == nil {
+            if activeTab == .coding && workspace.agy.status == nil {
                 async let a: Void = workspace.agy.loadAll()
                 _ = await (u, a)
             } else {

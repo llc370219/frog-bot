@@ -213,7 +213,7 @@ func DefaultHostConfig() HostConfig {
 	return HostConfig{
 		NodeName:          name,
 		WorkerUser:        "frog-worker",
-		CLIFallbackChain:  []string{"codex", "claude", "agy", "gemini", "grok"},
+		CLIFallbackChain:  []string{"claude", "codex", "agy", "grok", "pi"},
 		CLIMaxConcurrent:  4,
 		CLIReservePercent: 15.0,
 		BrowserIdleSec:    180,
@@ -235,7 +235,7 @@ func LoadHostConfig(path string) (HostConfig, error) {
 		return cfg, fmt.Errorf("parse host.yaml: %w", err)
 	}
 	if len(cfg.CLIFallbackChain) == 0 {
-		cfg.CLIFallbackChain = []string{"codex", "claude", "gemini"}
+		cfg.CLIFallbackChain = []string{"claude", "codex", "agy", "grok", "pi"}
 	}
 	if cfg.CLIMaxConcurrent <= 0 {
 		cfg.CLIMaxConcurrent = 2
@@ -280,7 +280,7 @@ func DefaultBotConfig(name string) BotConfig {
 			EventBurst:      5,
 		},
 		CLI: BotCLIConfig{
-			FallbackChain: []string{"codex", "claude", "gemini"},
+			FallbackChain: []string{"claude", "codex", "agy", "grok", "pi"},
 			TimeoutSec:    600,
 		},
 		DigestTimes: []string{"08:30", "21:00"},

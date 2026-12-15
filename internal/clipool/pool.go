@@ -811,15 +811,6 @@ func buildCLICommandArgs(ctx context.Context, exe, cli, mode, model, effort, jso
 			args = append(args, "--output-format", "plain")
 		}
 		return exec.CommandContext(ctx, exe, args...)
-	case "gemini":
-		args := []string{"-p", prompt}
-		if mode == "auto" {
-			args = append(args, "--yolo")
-		}
-		if model != "" {
-			args = append(args, "--model", model)
-		}
-		return exec.CommandContext(ctx, exe, args...)
 	case "pi":
 		args := []string{"-p"}
 		if mode == "plan" {

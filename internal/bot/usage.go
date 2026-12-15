@@ -44,10 +44,6 @@ func cliFriendlyName(id string) string {
 		return "Codex"
 	case "agy", "antigravity":
 		return "Antigravity"
-	case "gemini":
-		return "Gemini CLI"
-	case "opencode":
-		return "OpenCode"
 	case "grok":
 		return "Grok CLI"
 	case "pi":
@@ -164,7 +160,7 @@ func (bs *Bots) UsageSummary() UsageSummaryResponse {
 			}
 		}
 
-		// 其他 CLI（Claude Code / Gemini CLI / Grok CLI / Pi 等）官方不提供非交互式额度查询接口：
+		// 其他 CLI（Claude Code / Grok CLI / Pi 等）官方不提供非交互式额度查询接口：
 		// 不再用本地拍脑袋估算百分比误导用户，仅在运行中真实触发官方限流冷却时展示冷却提示。
 		if q, ok := quotaByCLI[id]; ok && q.Health == clipool.HealthCooldown && !q.CooldownUntil.IsZero() {
 			items = append(items, UsageSummaryItem{

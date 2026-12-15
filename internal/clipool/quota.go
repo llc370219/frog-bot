@@ -88,7 +88,7 @@ type QuotaManager struct {
 
 func NewQuotaManager(fallbackChain []string, maxConcurrent int, reservePct float64) *QuotaManager {
 	if len(fallbackChain) == 0 {
-		fallbackChain = []string{"codex", "claude", "agy", "gemini", "grok"}
+		fallbackChain = []string{"claude", "codex", "agy", "grok", "pi"}
 	}
 	if maxConcurrent <= 0 {
 		maxConcurrent = 4
@@ -225,7 +225,8 @@ func (q *QuotaManager) RefreshLocalEstimates() {
 	dirs := map[string]string{
 		"claude": filepath.Join(q.HomeDir, ".claude", "projects"),
 		"codex":  filepath.Join(q.HomeDir, ".codex", "sessions"),
-		"gemini": filepath.Join(q.HomeDir, ".gemini", "tmp"),
+		"grok":   filepath.Join(q.HomeDir, ".grok", "sessions"),
+		"pi":     filepath.Join(q.HomeDir, ".pi", "agent", "sessions"),
 	}
 	counts := map[string]int{}
 	for cli, dir := range dirs {

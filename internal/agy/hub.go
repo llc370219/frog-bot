@@ -239,7 +239,7 @@ type agentDynamicCaps struct {
 	version   string
 }
 
-// Hub 统一管理本机多款 Coding Agent CLI（agy / Claude Code / Codex / Pi / Gemini / OpenCode）的项目、会话与实时事件流。
+// Hub 统一管理本机 5 款 Coding Agent CLI（Claude Code / Codex / Antigravity / Grok CLI / Pi）的项目、会话与实时事件流。
 type Hub struct {
 	cfg      Config
 	dataDir  string
@@ -1106,7 +1106,7 @@ func (h *Hub) Status(ctx context.Context) StatusView {
 		DefaultModel: chosen.DefaultModel,
 	}
 	if !anyInstalled {
-		view.Error = "本机未检测到已安装的 Coding CLI（支持 Antigravity / Claude Code / Codex / Pi / Gemini / OpenCode）"
+		view.Error = "本机未检测到已安装的 Coding CLI（支持 Claude Code / Codex / Antigravity / Grok CLI / Pi）"
 	}
 	return view
 }

@@ -370,8 +370,10 @@ func (b *Bot) saveRoutes(d APISettings) (APISettings, error) {
 		if chatCLI == "" {
 			chatCLI = "agy"
 		}
-		if chatCLI != "agy" && chatCLI != "claude" {
-			return APISettings{}, fmt.Errorf("CLI 大脑模式暂不支持 %q（请选择 agy 或 claude）", chatCLI)
+		switch chatCLI {
+		case "claude", "codex", "agy", "grok", "pi":
+		default:
+			return APISettings{}, fmt.Errorf("CLI 大脑模式暂不支持 %q（请选择 claude / codex / agy / grok / pi）", chatCLI)
 		}
 	}
 	if agentID == "" && agent == "" {

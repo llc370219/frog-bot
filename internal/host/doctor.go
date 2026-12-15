@@ -85,7 +85,7 @@ func (d *HostDoctor) Diagnose(ctx context.Context) DoctorReport {
 	// 4. Git & Worktree support (required for parallel multi-agent collaboration)
 	add(checkGitWorktree())
 
-	// 5. Official Coding CLIs (claude / codex / agy / grok / gemini / pi)
+	// 5. Official Coding CLIs (claude / codex / agy / grok / pi)
 	clis := agy.DiscoverAgents()
 	var installed []string
 	for _, c := range clis {
@@ -98,8 +98,8 @@ func (d *HostDoctor) Diagnose(ctx context.Context) DoctorReport {
 			ID:         "coding_clis",
 			Name:       "本机官方 Coding CLI 池",
 			Status:     "warn",
-			Detail:     "未检测到 claude / codex / gemini CLI（可按需安装）",
-			InstallCmd: "npm i -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli",
+			Detail:     "未检测到 claude / codex / agy / grok / pi CLI（可按需安装）",
+			InstallCmd: "npm i -g @anthropic-ai/claude-code @openai/codex @earendil-works/pi-coding-agent",
 		})
 	} else {
 		add(DoctorCheck{

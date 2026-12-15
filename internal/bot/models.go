@@ -34,7 +34,7 @@ type APISettings struct {
 	// 第二种工作模式：CLI 大脑模式（chat_engine="cli"），复用本机已登录的 agy / claude CLI
 	// 开一个纯大脑对话，经内置 frog-mcp 管理记忆与派单，不消耗 API Key。
 	ChatEngine         string `json:"chat_engine,omitempty"` // ""|"api"（默认 API 模式） | "cli"（CLI 大脑模式）
-	ChatCLI            string `json:"chat_cli,omitempty"`    // "agy" | "claude"
+	ChatCLI            string `json:"chat_cli,omitempty"`    // "claude" | "codex" | "agy" | "grok" | "pi"
 	ChatCLIModel       string `json:"chat_cli_model,omitempty"`
 	ChatCLIEffort      string `json:"chat_cli_effort,omitempty"`
 	ChatCLIFallbackAPI bool   `json:"chat_cli_fallback_api,omitempty"`

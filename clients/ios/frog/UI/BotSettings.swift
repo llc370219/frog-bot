@@ -63,7 +63,7 @@ struct BotSettingsView: View {
     }
 
     private var installedBrainCLIs: [AgyAgentCLI] {
-        let supported = Set(["agy", "claude"])
+        let supported = Set(["claude", "codex", "agy", "grok", "pi"])
         return (workspace?.agy.status?.agents ?? []).filter {
             $0.installed && supported.contains($0.id.lowercased())
         }

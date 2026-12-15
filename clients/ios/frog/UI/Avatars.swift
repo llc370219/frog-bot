@@ -100,7 +100,7 @@ struct FrogAgentAvatar: View {
     }
 }
 
-/// Agent CLI 的官方 Logo 图标（antigravity / claude / codex / gemini / opencode / grok / pi）
+/// Agent CLI 的官方 Logo 图标（claude / codex / agy / grok / pi）
 struct AgentIcon: View {
     let id: String
     var client: ServerClient? = nil
@@ -111,8 +111,6 @@ struct AgentIcon: View {
         case "agy", "antigravity": return "agy.png"
         case "claude", "claude-code": return "claude.png"
         case "codex", "openai": return "codex.png"
-        case "gemini", "gemini-cli": return "gemini.png"
-        case "opencode": return "opencode.png"
         case "grok", "grok-cli": return "grok.png"
         case "pi": return "pi.png"
         default: return "\(id.lowercased()).png"

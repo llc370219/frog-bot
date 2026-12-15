@@ -109,7 +109,7 @@ struct ChatView: View {
         }
     }
 
-    // MARK: 顶部悬浮毛玻璃栏（左返回 + 中间仅头像与 Bot 名 + 右资料库与侧边栏设置）
+    // MARK: 顶部悬浮毛玻璃栏（左返回 + 中间极简 Bot 名，无头像 + 右资料库与侧边栏设置）
 
     private var topBar: some View {
         HStack(spacing: 8) {
@@ -128,15 +128,22 @@ struct ChatView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 9) {
-                BotAvatar(client: session.client, profile: session.profile, size: 28)
+            HStack(spacing: 7) {
+                if !session.server.isOnline {
+                    Circle()
+                        .fill(Theme.danger)
+                        .frame(width: 6.5, height: 6.5)
+                } else if !session.connected && session.ready {
+                    Circle()
+                        .fill(Theme.warnDot)
+                        .frame(width: 6.5, height: 6.5)
+                }
                 Text(session.profile.name)
                     .font(.system(size: 15.5, weight: .semibold))
                     .foregroundStyle(Theme.fg)
                     .lineLimit(1)
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 16)
+            .padding(.horizontal, 18)
             .frame(height: 44)
             .glassControl(shape: .capsule, elevated: false)
 
@@ -186,12 +193,35 @@ struct ChatView: View {
         .padding(.bottom, 10)
     }
 
-    // MARK: 时间线
+    // MARK: 时间线（上方纯净双侧短信气泡 + 下方 Grok 风格无框实时流）
+
+    /// 时间线主体展示项：活跃后台任务汇聚至底部流式区，历史气泡间仅保留已完成的消息、回执与审批。
+    private var visibleTimelineItems: [TimelineItem] {
+        session.items.filter { item in
+            switch item.kind {
+            case .msg:
+                return session.msgs[item.id] != nil
+            case .task:
+                guard let t = session.tasks[item.id] else { return false }
+                return t.status.terminal
+            case .approval:
+                return session.approvals[item.id] != nil
+            }
+        }
+    }
+
+    /// 供自动贴底感知的活跃任务内容签名
+    private var liveTasksSignature: String {
+        session.liveTasks.map { t in
+            "\(t.id):\(t.status.rawValue):\(t.steps.count):\(t.thinking.count):\(t.text.count):\(t.awaiting)"
+        }.joined(separator: "|")
+    }
 
     private var timeline: some View {
-        ScrollViewReader { proxy in
+        let items = visibleTimelineItems
+        return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if !session.ready {
                         if let loadErr = session.loadError {
                             VStack(spacing: 10) {
@@ -210,26 +240,39 @@ struct ChatView: View {
                             HStack { Spacer(); TypingDots(); Spacer() }.padding(.top, 120)
                         }
                     }
-                    ForEach(Array(session.items.enumerated()), id: \.element) { idx, item in
-                        if let ts = dividerTimestamp(at: idx) {
+
+                    ForEach(Array(items.enumerated()), id: \.element) { idx, item in
+                        let divider = dividerTimestamp(in: items, at: idx)
+                        if let ts = divider {
                             timeDivider(ts)
                         }
-                        row(item)
+                        row(item, groupPos: bubbleGroupPos(in: items, at: idx))
+                            .padding(.top, topSpacing(in: items, at: idx, hasDivider: divider != nil))
                     }
-                    if session.busy { LiveTurn(session: session) }
+
+                    if session.busy || !session.liveTasks.isEmpty {
+                        LiveStreamArea(session: session, onOpenTray: { trayOpen = true })
+                            .padding(.top, items.isEmpty ? 4 : 12)
+                            .transition(.opacity)
+                    }
+
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .frame(maxWidth: Theme.contentWidth)
                 .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
-            .onChange(of: session.items.count) { scrollDown(proxy, animated: true) }
+            .onChange(of: items.count) { scrollDown(proxy, animated: true) }
             .onChange(of: session.streaming) { if atBottom { scrollDown(proxy, animated: false) } }
-            .onChange(of: session.busy) { if session.busy { scrollDown(proxy, animated: true) } }
+            .onChange(of: session.thinking) { if atBottom { scrollDown(proxy, animated: false) } }
+            .onChange(of: session.toolLabel) { if atBottom { scrollDown(proxy, animated: false) } }
+            .onChange(of: session.liveTools.count) { if atBottom { scrollDown(proxy, animated: false) } }
+            .onChange(of: liveTasksSignature) { if atBottom { scrollDown(proxy, animated: false) } }
+            .onChange(of: session.busy) { if session.busy && atBottom { scrollDown(proxy, animated: true) } }
             .onChange(of: session.ready) { scrollDown(proxy, animated: false) }
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 80
@@ -269,13 +312,13 @@ struct ChatView: View {
         }
     }
 
-    private func dividerTimestamp(at index: Int) -> Double? {
-        guard index >= 0 && index < session.items.count,
-              let cur = itemTimestamp(session.items[index]), cur > 0 else { return nil }
+    private func dividerTimestamp(in items: [TimelineItem], at index: Int) -> Double? {
+        guard index >= 0 && index < items.count,
+              let cur = itemTimestamp(items[index]), cur > 0 else { return nil }
         var prev: Double?
         if index > 0 {
             for i in stride(from: index - 1, through: 0, by: -1) {
-                if let t = itemTimestamp(session.items[i]), t > 0 {
+                if let t = itemTimestamp(items[i]), t > 0 {
                     prev = t
                     break
                 }
@@ -288,28 +331,50 @@ struct ChatView: View {
         return Calendar.current.isDate(dCur, inSameDayAs: dPrev) ? nil : cur
     }
 
+    private func msgRole(_ item: TimelineItem) -> String? {
+        guard item.kind == .msg else { return nil }
+        return session.msgs[item.id]?.role
+    }
+
+    private func sameMessageGroup(in items: [TimelineItem], _ a: Int, _ b: Int) -> Bool {
+        guard a >= 0, b >= 0, a < items.count, b < items.count else { return false }
+        let later = max(a, b)
+        if dividerTimestamp(in: items, at: later) != nil { return false }
+        guard let r1 = msgRole(items[a]), let r2 = msgRole(items[b]) else { return false }
+        return r1 == r2
+    }
+
+    private func bubbleGroupPos(in items: [TimelineItem], at idx: Int) -> BubbleGroupPos {
+        let isFirst = !sameMessageGroup(in: items, idx - 1, idx)
+        let isLast = !sameMessageGroup(in: items, idx, idx + 1)
+        return BubbleGroupPos(isFirst: isFirst, isLast: isLast)
+    }
+
+    private func topSpacing(in items: [TimelineItem], at idx: Int, hasDivider: Bool) -> CGFloat {
+        if hasDivider || idx == 0 { return 0 }
+        if sameMessageGroup(in: items, idx - 1, idx) { return 4 }
+        return 14
+    }
+
     private func timeDivider(_ ms: Double) -> some View {
-        HStack(spacing: 10) {
-            Rectangle().fill(Theme.line).frame(height: 0.5)
-            Text(Fmt.chatDividerTime(ms))
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(Theme.fg4)
-                .fixedSize()
-            Rectangle().fill(Theme.line).frame(height: 0.5)
-        }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 12)
+        Text(Fmt.chatDividerTime(ms))
+            .font(.system(size: 11.5, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(Theme.fg4)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 14)
+            .padding(.bottom, 7)
     }
 
     @ViewBuilder
-    private func row(_ item: TimelineItem) -> some View {
+    private func row(_ item: TimelineItem, groupPos: BubbleGroupPos) -> some View {
         switch item.kind {
         case .msg:
             if let m = session.msgs[item.id] {
                 MessageRow(
                     session: session,
                     msg: m,
+                    groupPos: groupPos,
                     onLongPress: { target in
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             longPressedTarget = target
@@ -320,13 +385,11 @@ struct ChatView: View {
             }
         case .task:
             if let t = session.tasks[item.id] {
-                TaskCard(session: session, task: t, pos: session.queuePositions[t.id])
-                    .padding(.leading, 38)
+                CompletedTaskRow(session: session, task: t)
             }
         case .approval:
             if let a = session.approvals[item.id] {
                 ApprovalCardView(session: session, approval: a)
-                    .padding(.leading, 38)
             }
         }
     }
@@ -335,7 +398,9 @@ struct ChatView: View {
 
     private var bottom: some View {
         VStack(spacing: 8) {
-            TaskDock(session: session, trayOpen: $trayOpen)
+            if !atBottom {
+                TaskDock(session: session, trayOpen: $trayOpen)
+            }
             if let error {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -384,30 +449,6 @@ struct ChatView: View {
         withAnimation(.snappy(duration: 0.2)) { toastText = text }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) {
             withAnimation(.easeOut(duration: 0.2)) { toastText = nil }
-        }
-    }
-}
-
-/// 聊天层正在进行的这一轮：思考、流式回复、或者“正在查看 xx…”
-struct LiveTurn: View {
-    let session: BotSession
-
-    var body: some View {
-        AssistantRow(session: session) {
-            if !session.thinking.isEmpty {
-                ThinkingBlock(text: session.thinking, live: true, startedAt: session.thinkStart, endedAt: session.thinkEnd)
-            }
-            if !session.streaming.isEmpty {
-                AssistantBubbles(text: session.streaming, streaming: true)
-            } else if session.thinking.isEmpty || session.thinkEnd > 0 {
-                AssistantBubbles(text: "", streaming: true)
-            }
-        } extras: {
-            if session.streaming.isEmpty && !session.toolLabel.isEmpty {
-                Text(Fmt.liveToolLabel(session.toolLabel))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.fg3)
-            }
         }
     }
 }

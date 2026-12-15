@@ -524,7 +524,7 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 		writeJSON(w, b.v2.Digest.Pending(), nil)
 	})
 
-	// 9. Official CLI Remote Headless Login (Codex / Claude / Gemini / Grok — strictly separate from reverse proxy)
+	// 9. Official CLI Management & SSH-style Host PTY Terminal (Claude / Codex / Agy / Grok / Pi)
 	if hr.CLIAuth != nil {
 		mux.HandleFunc("GET /api/v2/cli/auth", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -556,6 +556,10 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 			sess, err := hr.CLIAuth.SubmitInput(r.Context(), r.PathValue("id"), body.Input)
 			writeJSON(w, sess, err)
 		})
+		mux.HandleFunc("POST /api/v2/cli/auth/sessions/{id}/open-host", func(w http.ResponseWriter, r *http.Request) {
+			err := hr.CLIAuth.OpenHostBrowser(r.PathValue("id"))
+			writeJSON(w, map[string]bool{"ok": err == nil}, err)
+		})
 		mux.HandleFunc("POST /api/v2/cli/auth/sessions/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 			err := hr.CLIAuth.CancelSession(r.PathValue("id"))
 			writeJSON(w, map[string]bool{"ok": err == nil}, err)
@@ -578,6 +582,50 @@ func (bs *Bots) mountV2Routes(mux *http.ServeMux) {
 			_ = decodeJSON(w, r, &body, 4<<10)
 			st, err := hr.CLIAuth.Logout(r.PathValue("cli"), body.ClearNative)
 			writeJSON(w, st, err)
+		})
+
+		// Interactive host PTY terminal endpoints (install / login / temporary SSH-like shell over Frog tunnel)
+		mux.HandleFunc("POST /api/v2/cli/terminal", func(w http.ResponseWriter, r *http.Request) {
+			var req clipool.TerminalStartRequest
+			_ = decodeJSON(w, r, &req, 4<<10)
+			info, err := hr.CLIAuth.StartTerminal(r.Context(), req)
+			writeJSON(w, info, err)
+		})
+		mux.HandleFunc("GET /api/v2/cli/terminal/{id}/stream", func(w http.ResponseWriter, r *http.Request) {
+			after := int64(0)
+			if raw := strings.TrimSpace(r.URL.Query().Get("after")); raw != "" {
+				if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v >= 0 {
+					after = v
+				}
+			}
+			hr.CLIAuth.StreamTerminalSSE(w, r, r.PathValue("id"), after)
+		})
+		mux.HandleFunc("POST /api/v2/cli/terminal/{id}/input", func(w http.ResponseWriter, r *http.Request) {
+			var req clipool.TerminalInputRequest
+			if !decodeJSON(w, r, &req, 64<<10) {
+				return
+			}
+			res, err := hr.CLIAuth.WriteTerminalInput(r.Context(), r.PathValue("id"), req)
+			writeJSON(w, res, err)
+		})
+		mux.HandleFunc("POST /api/v2/cli/terminal/{id}/resize", func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Cols int `json:"cols"`
+				Rows int `json:"rows"`
+			}
+			if !decodeJSON(w, r, &body, 2<<10) {
+				return
+			}
+			err := hr.CLIAuth.ResizeTerminal(r.PathValue("id"), body.Cols, body.Rows)
+			writeJSON(w, map[string]bool{"ok": err == nil}, err)
+		})
+		mux.HandleFunc("POST /api/v2/cli/terminal/{id}/open-host", func(w http.ResponseWriter, r *http.Request) {
+			err := hr.CLIAuth.OpenTerminalHostBrowser(r.PathValue("id"))
+			writeJSON(w, map[string]bool{"ok": err == nil}, err)
+		})
+		mux.HandleFunc("POST /api/v2/cli/terminal/{id}/close", func(w http.ResponseWriter, r *http.Request) {
+			err := hr.CLIAuth.CloseTerminal(r.PathValue("id"))
+			writeJSON(w, map[string]bool{"ok": err == nil}, err)
 		})
 	}
 

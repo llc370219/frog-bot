@@ -143,6 +143,8 @@ struct RootView: View {
         case "bot":
             UserDefaults.standard.set(HomeTab.bot.rawValue, forKey: "home.tab"); return
         case "coding":
+            UserDefaults.standard.set(true, forKey: Prefs.developerMode)
+            UserDefaults.standard.set(true, forKey: Prefs.codingModeEnabled)
             UserDefaults.standard.set(HomeTab.coding.rawValue, forKey: "home.tab"); return
         case "schedule":
             DebugFlags.scheduleGrid = false

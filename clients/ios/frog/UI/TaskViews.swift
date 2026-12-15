@@ -379,7 +379,141 @@ struct StepRow: View {
     }
 }
 
-/// 输入框上方常驻的“工作条”：只要有任务在跑/排队/暂停就显示；点开是任务托盘。
+/// 聊天时间线里已结束的历史任务：默认收起为极简单行系统回执，不打断短信气泡节奏；点击可展开完整步骤与结果。
+struct CompletedTaskRow: View {
+    let session: BotSession
+    let task: BotTask
+
+    @State private var expanded = false
+
+    private var symbol: String {
+        switch task.status {
+        case .completed: return "checkmark"
+        case .failed: return "xmark"
+        case .cancelled: return "slash.circle"
+        default: return "circle"
+        }
+    }
+
+    private var tone: Color {
+        switch task.status {
+        case .completed: return Theme.fg3
+        case .failed: return Theme.danger
+        default: return Theme.fg4
+        }
+    }
+
+    private var summaryLine: String {
+        let el = Fmt.dur(task.elapsed(task.ended ?? Stamp.now))
+        switch task.status {
+        case .completed:
+            var parts = [task.title]
+            if !task.steps.isEmpty { parts.append("\(task.steps.count) 步") }
+            parts.append(el)
+            return parts.joined(separator: " · ")
+        case .failed:
+            return "\(task.title) · 失败"
+        case .cancelled:
+            return "\(task.title) · " + (task.stopReason == "stall" ? "自动停止" : "已停止")
+        default:
+            return task.title
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Button {
+                    Haptics.tap()
+                    withAnimation(.snappy(duration: 0.22)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: symbol)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tone)
+                        Text(summaryLine)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(task.status == .failed ? Theme.danger : Theme.fg3)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Theme.fg4)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Theme.s2.opacity(0.75), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                if task.status == .failed || task.status == .cancelled {
+                    Button {
+                        Haptics.tap()
+                        Task { try? await session.task(task.id, "retry") }
+                    } label: {
+                        Text("重试")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.fg2)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Theme.s2, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            if !task.files.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(task.files, id: \.self) { f in FileChip(session: session, path: f) }
+                }
+            }
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    let now = task.ended ?? Stamp.now
+                    ForEach(Array(task.steps.enumerated()), id: \.offset) { _, step in
+                        StepRow(step: step, now: now)
+                    }
+                    if let err = task.error, !err.isEmpty {
+                        Text(err)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.danger)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.dangerSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    if task.status == .completed, (task.error ?? "").isEmpty {
+                        let result = (task.summary ?? task.output ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !result.isEmpty {
+                            Text(result.replacingOccurrences(of: "[*`#]", with: "", options: .regularExpression))
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.fg3)
+                                .lineSpacing(3)
+                                .lineLimit(6)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1).fill(Theme.line2).frame(width: 1.5)
+                }
+                .padding(.leading, 6)
+                .padding(.trailing, 12)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 输入框上方常驻的“工作条”：上滑查看历史消息且后台仍有任务时轻巧浮现；点开是任务托盘。
 struct TaskDock: View {
     let session: BotSession
     @Binding var trayOpen: Bool
@@ -410,7 +544,7 @@ struct TaskDock: View {
                 if alert {
                     Circle().fill(Theme.warnDot).frame(width: 8, height: 8)
                 } else if lead != nil {
-                    Spinner(size: 14, tint: Theme.accent)
+                    Spinner(size: 13.5, tint: Theme.accent)
                 } else if !queued.isEmpty {
                     ProgressView().controlSize(.mini)
                 } else {
@@ -436,9 +570,16 @@ struct TaskDock: View {
                     .foregroundStyle(Theme.fg4)
             }
             .padding(.horizontal, 14)
-            .frame(minHeight: 44)
-            .background(alert ? Theme.warnSoft : Theme.s2, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(minHeight: 42)
+            .background {
+                if alert {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.warnSoft)
+                } else {
+                    Color.clear
+                }
+            }
+            .glassControl(shape: .rounded(16), elevated: false)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
     }

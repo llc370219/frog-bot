@@ -1,4 +1,4 @@
-// Package agy 直接发现并连接宿主机已安装的各类 Coding Agent CLI（Antigravity、Claude Code、Codex、Pi、Gemini CLI、OpenCode），
+// Package agy 直接发现并连接宿主机已安装的 5 款 Coding Agent CLI（Claude Code、Codex、Antigravity、Grok CLI、Pi），
 // 复用本机登录态与真实项目目录，支持多轮流式输出、思考链、工具调用与权限确认。
 package agy
 

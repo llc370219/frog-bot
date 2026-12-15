@@ -98,7 +98,7 @@ struct CodingModelFamily: Identifiable, Hashable {
 }
 
 enum CodingAgentMeta {
-    static let orderedIDs = ["agy", "claude", "codex", "gemini", "opencode", "grok", "pi"]
+    static let orderedIDs = ["claude", "codex", "agy", "grok", "pi"]
 
     static func displayName(_ id: String, fallback: String? = nil) -> String {
         if let fallback, !fallback.isEmpty { return fallback }
@@ -106,8 +106,6 @@ enum CodingAgentMeta {
         case "agy", "antigravity": return "Antigravity"
         case "claude": return "Claude Code"
         case "codex": return "Codex"
-        case "gemini": return "Gemini CLI"
-        case "opencode": return "OpenCode"
         case "grok": return "Grok CLI"
         case "pi": return "Pi"
         default: return id.capitalized

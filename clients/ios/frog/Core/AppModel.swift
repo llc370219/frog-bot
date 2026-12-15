@@ -53,6 +53,7 @@ enum Prefs {
     static let notifyReply = "pref.notify.reply"
     static let appBadge = "pref.appBadge"
     static let developerMode = "pref.developerMode"
+    static let codingModeEnabled = "pref.developer.codingModeEnabled"
     static let sshEnabled = "pref.developer.sshEnabled"
     static let sshFontSize = "pref.developer.sshFontSize"
     static let sshKeepAwake = "pref.developer.sshKeepAwake"
@@ -61,7 +62,7 @@ enum Prefs {
         UserDefaults.standard.register(defaults: [
             appearance: "system",
             notifyApproval: true, notifyTask: true, notifyReply: true, appBadge: true,
-            developerMode: false, sshEnabled: false, sshFontSize: 13.0, sshKeepAwake: true,
+            developerMode: false, codingModeEnabled: true, sshEnabled: false, sshFontSize: 13.0, sshKeepAwake: true,
         ])
     }
 

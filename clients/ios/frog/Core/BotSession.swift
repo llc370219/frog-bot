@@ -23,6 +23,7 @@ final class BotSession {
     // 聊天层这一轮（流式，临时）
     var streaming = ""
     var toolLabel = ""
+    var liveTools: [String] = []
     var busy = false
     var thinking = ""
     var thinkStart: Double = 0
@@ -99,6 +100,11 @@ final class BotSession {
     var queued: [BotTask] { tasks.values.filter { $0.status == .queued }.sorted { $0.prio < $1.prio } }
     var paused: [BotTask] { tasks.values.filter { $0.status == .paused } }
     var working: Bool { tasks.values.contains { $0.isLive } }
+    var liveTasks: [BotTask] {
+        running.sorted { $0.lastEvent > $1.lastEvent }
+            + queued
+            + paused.sorted { $0.lastEvent > $1.lastEvent }
+    }
     var pendingApprovals: Int { approvals.values.filter { $0.status == "pending" }.count }
 
     /// 排队任务的位置（第几位）
@@ -215,7 +221,7 @@ final class BotSession {
     }
 
     private func resetTurn() {
-        streaming = ""; toolLabel = ""; thinking = ""; thinkStart = 0; thinkEnd = 0
+        streaming = ""; toolLabel = ""; liveTools = []; thinking = ""; thinkStart = 0; thinkEnd = 0
     }
 
     private func endThink() {
@@ -313,7 +319,11 @@ final class BotSession {
 
         case "chat.tool":
             endThink()
-            toolLabel = d["label"].str
+            let label = d["label"].str
+            toolLabel = label
+            if !label.isEmpty && !liveTools.contains(label) {
+                liveTools.append(label)
+            }
 
         case "task.created":
             let id = d["id"].str

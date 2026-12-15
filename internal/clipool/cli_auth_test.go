@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,13 +35,16 @@ func TestCLIAuthManager_StatusDeviceCodeCallbackAndCredentials(t *testing.T) {
 		return "/usr/local/bin/" + id, nil
 	}
 
-	// 1. Initially all 5 official CLIs (agy, codex, claude, gemini, grok) should report installed & logged out
+	// 1. Initially all 5 official CLIs (claude, codex, agy, grok, pi) should report installed & logged out
 	statuses := mgr.ListStatuses()
 	if len(statuses) != 5 {
 		t.Fatalf("expected 5 official CLIs, got %d", len(statuses))
 	}
-	if statuses[0].ID != "agy" || statuses[1].ID != "codex" {
-		t.Fatalf("unexpected CLI order: [0]=%s [1]=%s", statuses[0].ID, statuses[1].ID)
+	wantOrder := []string{"claude", "codex", "agy", "grok", "pi"}
+	for i, w := range wantOrder {
+		if statuses[i].ID != w {
+			t.Fatalf("unexpected CLI order[%d]: got %s want %s", i, statuses[i].ID, w)
+		}
 	}
 	for _, st := range statuses {
 		if !st.Installed {
@@ -51,7 +55,7 @@ func TestCLIAuthManager_StatusDeviceCodeCallbackAndCredentials(t *testing.T) {
 		}
 	}
 
-	// 2. Native ~/.gemini/antigravity-cli & ~/.codex/auth.json detection
+	// 2. Native ~/.gemini/antigravity-cli & ~/.codex/auth.json & ~/.pi/agent/auth.json detection
 	if err := os.MkdirAll(filepath.Join(home, ".gemini", "antigravity-cli"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +65,21 @@ func TestCLIAuthManager_StatusDeviceCodeCallbackAndCredentials(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".codex", "auth.json"), []byte(`{"tokens":{"access_token":"tok123"},"email":"dev@example.com"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	statuses = mgr.ListStatuses()
-	if !statuses[0].LoggedIn || statuses[0].AuthMethod != "oauth" || statuses[0].AccountHint != "agy@example.com" {
-		t.Fatalf("unexpected agy native auth status: %+v", statuses[0])
+	if err := os.MkdirAll(filepath.Join(home, ".pi", "agent"), 0o700); err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(home, ".pi", "agent", "auth.json"), []byte(`{"anthropic":{"type":"oauth","access":"tok"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	statuses = mgr.ListStatuses()
 	if !statuses[1].LoggedIn || statuses[1].AuthMethod != "oauth" || statuses[1].AccountHint != "dev@example.com" {
 		t.Fatalf("unexpected codex native auth status: %+v", statuses[1])
+	}
+	if !statuses[2].LoggedIn || statuses[2].AuthMethod != "oauth" || statuses[2].AccountHint != "agy@example.com" {
+		t.Fatalf("unexpected agy native auth status: %+v", statuses[2])
+	}
+	if !statuses[4].LoggedIn || statuses[4].AuthMethod != "oauth" || !strings.Contains(statuses[4].AccountHint, "anthropic") {
+		t.Fatalf("unexpected pi native auth status: %+v", statuses[4])
 	}
 	if _, err := mgr.SaveCredential("agy", "api_key", "not-supported"); err == nil {
 		t.Fatalf("expected SaveCredential for agy api_key to be rejected")
@@ -107,9 +120,9 @@ func TestCLIAuthManager_StatusDeviceCodeCallbackAndCredentials(t *testing.T) {
 		return exec.CommandContext(ctx, "/bin/sh", "-c", `echo "Visit https://accounts.google.com/o/oauth2/auth?client_id=test"; read line; echo "GOT:$line"`)
 	}
 
-	sess, err := mgr.StartLogin(context.Background(), "gemini", "oauth")
+	sess, err := mgr.StartLogin(context.Background(), "codex", "oauth")
 	if err != nil {
-		t.Fatalf("StartLogin gemini: %v", err)
+		t.Fatalf("StartLogin codex: %v", err)
 	}
 	if sess.AuthURL != "https://accounts.google.com/o/oauth2/auth?client_id=test" {
 		t.Fatalf("expected captured auth URL, got %+v", sess)
@@ -156,5 +169,131 @@ func TestCLIAuthManager_StatusDeviceCodeCallbackAndCredentials(t *testing.T) {
 	stAfterOut, err := mgr.Logout("grok", true)
 	if err != nil || stAfterOut.LoggedIn {
 		t.Fatalf("expected grok logged out, got %+v err=%v", stAfterOut, err)
+	}
+
+	// 7. Grok official issuer-keyed ~/.grok/auth.json detection & command flags
+	if err := os.MkdirAll(filepath.Join(home, ".grok"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".grok", "auth.json"), []byte(`{"https://accounts.x.ai/sign-in":{"key":"grok-sess-tok"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	statuses = mgr.ListStatuses()
+	if !statuses[3].LoggedIn || statuses[3].AuthMethod != "oauth" {
+		t.Fatalf("expected grok issuer-keyed auth.json to be detected, got %+v", statuses[3])
+	}
+	if args, _ := buildLoginCommand("grok", "oauth"); len(args) != 2 || args[0] != "login" || args[1] != "--oauth" {
+		t.Fatalf("unexpected grok oauth args: %v", args)
+	}
+	if args, _ := buildLoginCommand("agy", "oauth"); len(args) != 2 || args[0] != "login" || args[1] != "--no-browser" {
+		t.Fatalf("unexpected agy oauth args: %v", args)
+	}
+	uGrok, codeGrok := parseAuthOutputLine("  https://accounts.x.ai/oauth2/device?user_code=933G-YQYF")
+	if uGrok != "https://accounts.x.ai/oauth2/device?user_code=933G-YQYF" || codeGrok != "933G-YQYF" {
+		t.Fatalf("unexpected grok device parse: url=%q code=%q", uGrok, codeGrok)
+	}
+
+	// 8. Official HTTPS callback URL (e.g. agy) fed safely to stdin without outbound HTTP
+	mgr.ExecCommandFn = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "/bin/sh", "-c", `echo "Open https://accounts.google.com/o/oauth2/auth?client_id=agy"; read line; echo "PASTED:$line"`)
+	}
+	agySess, err := mgr.StartLogin(context.Background(), "agy", "oauth")
+	if err != nil {
+		t.Fatalf("StartLogin agy: %v", err)
+	}
+	if _, err := mgr.SubmitInput(context.Background(), agySess.ID, "https://evil.example.com/steal"); err == nil {
+		t.Fatalf("expected non-official external HTTPS URL to be rejected")
+	}
+	afterAgy, err := mgr.SubmitInput(context.Background(), agySess.ID, "https://antigravity.google/oauth-callback?code=abc123&state=xyz")
+	if err != nil {
+		t.Fatalf("expected official agy HTTPS callback URL to be passed to stdin, got err: %v", err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for afterAgy.Status != "succeeded" && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		if cur, ok := mgr.GetSession(agySess.ID); ok {
+			afterAgy = cur
+		}
+	}
+	if afterAgy.Status != "succeeded" {
+		t.Fatalf("expected agy session succeeded after HTTPS callback paste, got %+v", afterAgy)
+	}
+
+	// 9. Interactive host PTY terminal smoke test (start shell -> write echo -> verify buffer & close)
+	term, err := mgr.StartTerminal(context.Background(), TerminalStartRequest{
+		Action: "shell",
+		Cols:   80,
+		Rows:   24,
+	})
+	if err != nil {
+		t.Fatalf("StartTerminal shell: %v", err)
+	}
+	defer func() { _ = mgr.CloseTerminal(term.ID) }()
+	if _, err := mgr.WriteTerminalInput(context.Background(), term.ID, TerminalInputRequest{Text: "echo FROG_PTY_OK\r"}); err != nil {
+		t.Fatalf("WriteTerminalInput: %v", err)
+	}
+	tsess := mgr.getTerminal(term.ID)
+	termDeadline := time.Now().Add(4 * time.Second)
+	seenOK := false
+	for time.Now().Before(termDeadline) {
+		initBytes, _, _, sub := tsess.subscribe(0)
+		tsess.unsubscribe(sub)
+		if strings.Contains(string(initBytes), "FROG_PTY_OK") {
+			seenOK = true
+			break
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+	if !seenOK {
+		t.Fatalf("expected PTY terminal output to contain FROG_PTY_OK")
+	}
+
+	// 10. Terminal plan validation for all 5 CLIs + rejecting removed gemini CLI
+	if _, err := mgr.StartTerminal(context.Background(), TerminalStartRequest{CLI: "gemini", Action: "login"}); err == nil {
+		t.Fatalf("expected StartTerminal for removed gemini CLI to fail")
+	}
+	planCases := []struct {
+		cli     string
+		actions []string
+	}{
+		{"claude", []string{"install", "login"}},
+		{"codex", []string{"install", "login_device", "login_oauth"}},
+		{"agy", []string{"install", "login", "login_oauth"}},
+		{"grok", []string{"install", "login_device", "login_oauth"}},
+		{"pi", []string{"install", "login"}},
+	}
+	for _, tc := range planCases {
+		sp, ok := findCLIAuthSpec(tc.cli)
+		if !ok {
+			t.Fatalf("expected spec for %s", tc.cli)
+		}
+		for _, act := range tc.actions {
+			title, displayCmd, script, err := mgr.buildTerminalPlan(&sp, act)
+			if err != nil || title == "" || displayCmd == "" || script == "" {
+				t.Fatalf("buildTerminalPlan(%s, %s) failed: title=%q cmd=%q scriptLen=%d err=%v", tc.cli, act, title, displayCmd, len(script), err)
+			}
+		}
+	}
+
+	// 11. StreamTerminalSSE delivers initial buffered output and exits cleanly on CloseTerminal
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer sseCancel()
+	sseReq := httptest.NewRequest(http.MethodGet, "/api/v2/cli/terminal/"+term.ID+"/stream?after=0", nil).WithContext(sseCtx)
+	sseRec := httptest.NewRecorder()
+	sseDone := make(chan struct{})
+	go func() {
+		defer close(sseDone)
+		mgr.StreamTerminalSSE(sseRec, sseReq, term.ID, 0)
+	}()
+	time.Sleep(120 * time.Millisecond)
+	_ = mgr.CloseTerminal(term.ID)
+	select {
+	case <-sseDone:
+	case <-time.After(3 * time.Second):
+		sseCancel()
+		t.Fatalf("StreamTerminalSSE did not exit after CloseTerminal")
+	}
+	if !strings.Contains(sseRec.Body.String(), `"type":"output"`) {
+		t.Fatalf("expected SSE stream to emit output event, got: %s", sseRec.Body.String())
 	}
 }
